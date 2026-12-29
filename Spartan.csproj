@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <RuntimeFrameworkVersion>9.0.23</RuntimeFrameworkVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);out/**;node_modules/**;tests/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" GeneratePathProperty="true" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="licenses/WebView2/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="web/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules/pdfjs-dist/build/pdf.min.mjs;node_modules/pdfjs-dist/build/pdf.worker.min.mjs;node_modules/pdfjs-dist/LICENSE" Link="web/pdf/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules/pdfjs-dist/cmaps/*" Link="web/pdf/cmaps/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules/pdfjs-dist/standard_fonts/*" Link="web/pdf/standard_fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules/pdfjs-dist/wasm/*" Link="web/pdf/wasm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules/pdfjs-dist/iccs/*" Link="web/pdf/iccs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules/perfect-freehand/dist/esm/index.mjs;node_modules/perfect-freehand/LICENSE" Link="web/ink/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckAssets" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('node_modules/pdfjs-dist/build/pdf.min.mjs') Or !Exists('node_modules/perfect-freehand/dist/esm/index.mjs')" Text="Run npm ci --ignore-scripts --omit=optional before building." />
+  </Target>
+  <Target Name="ExcludeUnusedWpfBinding" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

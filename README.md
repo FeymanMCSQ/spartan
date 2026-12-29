@@ -8,14 +8,16 @@ A portable x64 study workspace. The release uses a fixed 50-minute session. See 
 
 1. Use Windows 11 x64, [Google Chrome](https://www.google.com/chrome/) and the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). .NET is bundled. No admin rights are needed to launch Spartan.
 2. Extract the entire portable ZIP to a stable local folder such as `Documents\Spartan`. Keep the files together. Start `Spartan.exe` as your regular user. This is an unsigned local build.
-3. Choose **ChatGPT** and wait for the site to load. Use **Sign in** on Spartan's toolbar. Complete sign-in yourself in the separate Chrome window and close all windows for that Spartan profile. Repeat for **Gemini**. Check the expected account and history in both panes. Click **Retry** if the sign-in window was still closing. Sign in again before focus if prompted.
+3. Before focus, select **ChatGPT** and click **Sign in** beside **Split** on the top toolbar. The site's usual sign-in buttons also request a separate Chrome window. Choose **Continue with Google** in that window and complete sign-in yourself. Once you see your account, close all windows for that Spartan profile. The pane reloads automatically. Repeat for **Gemini**. If the site button does not respond, use the toolbar button. Check your account and history in both panes before starting focus. Debug and release have separate profiles.
 4. The two sites have their own persistent Chrome profiles. They use the normal websites and the plans of the accounts you select. Spartan does not read your usual Chrome profile, copy cookies or use paid AI APIs. Sign-in windows are unrestricted during setup. If a provider refuses sign-in, stop there. A provider challenge or organization policy may prevent use.
 
 ## Study
 
 - **PDFs** opens the local library. Import one or more documents. Type a collection name beside a title, leave the field to save and select a collection to filter. Click a title to open. Use the page number, arrows, zoom and Fit. Press Ctrl+F in the reader, enter a phrase and press Enter. Use ↑ and ↓ for matches. Remove deletes only the imported copy.
-- **Whiteboard** accepts a mouse or pressure-sensitive pen. Right-drag or choose Eraser to remove whole strokes. Use the Pan tool, middle button, touch or Space-drag to move. Scroll to zoom. Click the percentage to return to the origin. Ctrl+Z and Ctrl+Y undo and redo. Completed strokes and the viewport persist locally. Undo history lasts until the pane closes.
-- **Split** pairs the current workspace with the previous one. The lighter button selects the pane to replace. Click a visible workspace's toolbar button, then another workspace to replace that side. Drag the divider. **Single** keeps the selected pane.
+- **Split** opens two workspaces side by side. Drag the divider to resize them. To replace one side, click its workspace button on the toolbar, then click the workspace you want there. **Single** keeps the selected pane.
+- **Whiteboard** accepts a mouse or pressure-sensitive pen. Right-drag or choose Eraser to remove whole strokes. Use Pan, the middle button, touch or Space-drag to move. Scroll to zoom, click the percentage to return to the origin or choose **Fit** to see all your work. **Grid** toggles a dotted background.
+- Click the **board name** at the upper left to switch, rename or create boards. Your original drawing is **Board 1**. Spartan reopens your last board and saves each board’s pen width, grid, pan, zoom and up to 150 undo and redo steps. Use Ctrl+Z and Ctrl+Y. Wait for **Saved** before closing. If **Unsaved** appears, free up storage and use **Retry** while the pane is still open.
+- Choose **Save version** in the board name menu to keep a snapshot. **Open copy** restores it as a separate editable board. Versions share local storage with the board and are removed if you delete Spartan’s data. The five-minute and production builds store their boards separately.
 - Save drafts before starting. **Start focus** asks for confirmation, closes setup and reopens the chosen layout on a separate Windows desktop. Pages reload and unsent text may be lost. Wait for the desktop to change. AI conversation URLs, the last PDF page and the drawing are saved locally. Use the provider's ordinary file attachment button for uploads. Files you choose to send go to the provider.
 - Import PDFs before focus. During focus the PDF library has no Windows file picker. AI file attachment uses a local document selector for common document, image and media types under Documents, Desktop and Downloads. It skips shortcuts, reparse points, hidden and system files. Cloud placeholders and some custom site upload flows may be unavailable.
 - The UTC deadline includes sleep and restart time. Stay signed into the same Windows account, keep the executable in place and allow session resume. At expiry, Spartan requests a return to the original Windows desktop and closes the study window. Actual reboot and input restoration still require VM validation.
@@ -54,6 +56,10 @@ $exe = '.\bin\Debug\net9.0-windows\win-x64\Spartan.exe'
 $check = Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -PassThru
 $check.WaitForExit()
 $check.ExitCode
+Get-Content .\bin\Debug\net9.0-windows\win-x64\checks.txt
+$login = Start-Process -FilePath $exe -ArgumentList '--check-signin' -WindowStyle Hidden -PassThru
+$login.WaitForExit()
+$login.ExitCode
 Get-Content .\bin\Debug\net9.0-windows\win-x64\checks.txt
 $guard = Start-Process -FilePath $exe -ArgumentList '--check-lockdown' -WindowStyle Hidden -PassThru
 $guard.WaitForExit()

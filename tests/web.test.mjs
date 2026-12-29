@@ -1,0 +1,357 @@
+import {chromium} from 'playwright-core'
+import {test,before,after} from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+let browser
+const root=process.env.SPARTAN_WEB || 'bin/Debug/net9.0-windows/win-x64/web'
+before(async()=>{browser=await chromium.launch({channel:'chrome',headless:true})})
+after(async()=>await browser?.close())
+async function local(hash='',host=browser) {
+  const p=await host.newPage()
+  p.setDefaultTimeout(15000)
+  p.on('pageerror',e=>console.error(e.message))
+  p.on('console',m=>{if(m.type()==='error') console.error(m.text())})
+  await p.route('**/*',route=>{
+    const file=path.join(root,new URL(route.request().url()).pathname)
+    return fs.existsSync(file)?route.fulfill({path:file,...(file.endsWith('.mjs')?{contentType:'application/javascript'}:{})}):route.abort()
+  })
+  await p.goto('https://spartan.test/index.html'+hash)
+  return p
+}
+function sample(){
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>',
+    ...[6,7].map(i=>'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 700] /Resources << /Font << /F1 5 0 R >> >> /Contents '+i+' 0 R >>'),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...['Preface','Linear algebra'].map(t=>{
+      const s='BT /F1 22 Tf 40 560 Td ('+t+') Tj ET\n'
+      return '<< /Length '+s.length+' >>\nstream\n'+s+'endstream'
+    })]
+  let pdf='%PDF-1.4\n',xref='xref\n0 8\n0000000000 65535 f \n'
+  for(const [i,obj] of objects.entries()){
+    xref+=String(pdf.length).padStart(10,'0')+' 00000 n \n'
+    pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'
+  }
+  return Buffer.from(pdf+xref+'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n'+pdf.length+'\n%%EOF')
+}
+test('PDF import, collection, rendering, search, resume and removal',async()=>{
+  const p=await local()
+  await p.setInputFiles('#files',{name:'Notes.pdf',mimeType:'application/pdf',buffer:sample()})
+  await p.fill('.row input','Math')
+  await p.locator('.row input').blur()
+  await p.selectOption('select','Math')
+  await p.getByText('Notes.pdf').click()
+  await p.waitForSelector('#sheet canvas')
+  await p.fill('#find','algebra')
+  await p.click('#search')
+  await p.waitForSelector('mark')
+  assert.equal(await p.inputValue('#page'),'2')
+  assert.equal(await p.innerText('#status'),'1 / 1')
+  await p.reload()
+  await p.waitForSelector('#sheet canvas')
+  assert.equal(await p.inputValue('#page'),'2')
+  await p.click('#back')
+  assert.equal(await p.inputValue('.row input'),'Math')
+  p.on('dialog',d=>d.accept())
+  await p.getByText('Remove').click()
+  await p.waitForSelector('.row',{state:'detached'})
+  await p.close()
+})
+test('focus library cannot open a Windows file dialog',async()=>{
+  const p=await local('#study')
+  await p.waitForSelector('#filter')
+  assert.equal(await p.locator('input[type=file]').count(),0)
+  await p.close()
+})
+test('whiteboard strokes persist, erase, undo, redo, pan and zoom',async()=>{
+  const p=await local('#whiteboard')
+  await p.waitForSelector('#pen.active')
+  const ink=async()=>p.evaluate(()=>document.querySelector('canvas').getContext('2d').getImageData(0,0,800,300).data.some(x=>x))
+  async function stroke(){
+    await p.mouse.move(100,180);await p.mouse.down();await p.mouse.move(350,180,{steps:24});await p.mouse.up()
+  }
+  await stroke()
+  assert.ok(await ink())
+  await p.reload()
+  await p.waitForSelector('#pen.active')
+  await p.waitForFunction(()=>document.querySelector('canvas').width>300)
+  assert.ok(await ink())
+  await p.click('#erase');await stroke();assert.ok(!await ink())
+  await p.click('#undo');assert.ok(await ink())
+  await p.click('#redo');assert.ok(!await ink())
+  await p.click('#undo');await p.click('#pan');await stroke()
+  await p.click('#in');assert.equal(await p.innerText('#home'),'125%')
+  await p.click('#home');assert.ok(await ink())
+  await p.close()
+})
+const saved=async p=>p.waitForFunction(()=>document.querySelector('#saved')?.textContent==='Saved')
+async function drawLine(p,y=200){
+  await p.mouse.move(80,y)
+  await p.mouse.down()
+  await p.mouse.move(260,y,{steps:12})
+  await p.mouse.up()
+  await saved(p)
+}
+const pixels=p=>p.evaluate(()=>{
+  const canvas=document.querySelector('#board')
+  return canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some(x=>x)
+})
+test('legacy board, saved settings and history reopen independently in split width',async()=>{
+  const p=await local('#whiteboard')
+  await saved(p)
+  await p.setViewportSize({width:510,height:630})
+  await p.evaluate(async()=>{
+    const {put}=await import('./app.mjs')
+    await put('ink','legacy',{id:'legacy',points:[[40,60,.5],[110,60,.5]],size:4,stylus:false})
+    await put('view','board',{x:12,y:15,z:1.25})
+  })
+  await p.reload()
+  await saved(p)
+  await p.waitForFunction(()=>document.querySelector('canvas').width>300)
+  assert.equal(await p.innerText('#boards strong'),'Board 1')
+  assert.equal(await p.innerText('#home'),'125%')
+  assert.ok(await pixels(p))
+  await p.click('#boards')
+  await p.getByRole('button',{name:'Rename'}).click()
+  await p.fill('[aria-label="Rename board"]','Lecture notes')
+  await p.getByRole('button',{name:'Save',exact:true}).click()
+  await p.fill('#create-board input','Calculus')
+  await p.click('#create-board button')
+  await p.waitForSelector('#manager',{state:'hidden'})
+  assert.equal(await p.innerText('#boards strong'),'Calculus')
+  assert.ok(!await pixels(p))
+  await drawLine(p)
+  await p.click('#undo')
+  await saved(p)
+  await p.reload()
+  await saved(p)
+  assert.equal(await p.innerText('#boards strong'),'Calculus')
+  assert.ok(!await pixels(p))
+  await p.click('#redo')
+  assert.ok(await pixels(p))
+  await p.click('#grid')
+  await p.selectOption('#width','8')
+  await p.click('#in')
+  await p.click('#in')
+  await saved(p)
+  await p.click('#boards')
+  await p.getByText('Lecture notes',{exact:true}).click()
+  await p.waitForSelector('#manager',{state:'hidden'})
+  assert.equal(await p.innerText('#home'),'125%')
+  assert.equal(await p.inputValue('#width'),'4')
+  assert.equal(await p.getAttribute('#grid','aria-pressed'),'false')
+  assert.ok(await pixels(p))
+  await p.click('#boards')
+  await p.getByText('Calculus',{exact:true}).click()
+  await p.waitForSelector('#manager',{state:'hidden'})
+  assert.equal(await p.inputValue('#width'),'8')
+  assert.equal(await p.innerText('#home'),'156%')
+  assert.equal(await p.getAttribute('#grid','aria-pressed'),'true')
+  await p.click('#grid')
+  await p.keyboard.press('Control+z')
+  await saved(p)
+  assert.ok(!await pixels(p))
+  await drawLine(p,240)
+  await p.reload()
+  await saved(p)
+  assert.ok(await p.isDisabled('#redo'))
+  assert.ok(await p.isEnabled('#undo'))
+  await p.close()
+})
+test('a saved version opens as a separate editable copy after a browser restart',async t=>{
+  const prefix=path.join(os.tmpdir(),'Spartan-board-check-')
+  const profile=fs.mkdtempSync(prefix)
+  const launch=()=>chromium.launchPersistentContext(profile,{channel:'chrome',headless:true})
+  let context
+  t.after(async()=>{
+    await context?.close()
+    if(profile.startsWith(prefix) && path.dirname(profile)===path.dirname(prefix))
+      fs.rmSync(profile,{recursive:true,force:true,maxRetries:6,retryDelay:250})
+  })
+  context=await launch()
+  let p=await local('#whiteboard',context)
+  await saved(p)
+  await drawLine(p)
+  await p.click('#boards')
+  await p.fill('#save-version input','First proof')
+  await p.click('#save-version button')
+  await p.waitForSelector('#versions .board-row')
+  await p.click('#dismiss')
+  await p.click('#undo')
+  await saved(p)
+  await context.close()
+  context=await launch()
+  p=await local('#whiteboard',context)
+  await saved(p)
+  await p.click('#boards')
+  await p.getByRole('button',{name:'Open copy'}).click()
+  await p.waitForSelector('#manager',{state:'hidden'})
+  assert.equal(await p.innerText('#boards strong'),'First proof (copy)')
+  assert.ok(await pixels(p))
+  await drawLine(p,280)
+  await p.click('#boards')
+  await p.getByText('Board 1',{exact:true}).click()
+  await p.waitForSelector('#manager',{state:'hidden'})
+  assert.ok(!await pixels(p))
+  assert.ok(await p.isEnabled('#redo'))
+  await p.click('#boards')
+  assert.equal(await p.locator('#versions strong').innerText(),'First proof')
+  await p.close()
+})
+test('history keeps the latest 150 edits and drops abandoned redo actions',async()=>{
+  const p=await local('#whiteboard')
+  await saved(p)
+  const result=await p.evaluate(async()=>{
+    const {edit,load}=await import('./board-store.mjs')
+    const id='limit-test'
+    const {history}=await load(id)
+    for(let n=1;n<=151;n++)await edit(id,history,{add:[{id:String(n)}],remove:[]},'draw')
+    const before=await load(id)
+    await edit(id,history,history.actions.at(-1),'undo')
+    await edit(id,history,{add:[{id:'branch'}],remove:[]},'draw')
+    const after=await load(id)
+    return [before.history.actions.length,before.history.actions[0].step,before.ink.length,
+      after.history.head,after.history.actions.at(-1).add[0].id,after.ink.some(s=>s.id==='151')]
+  })
+  assert.deepEqual(result,[150,2,151,151,'branch',false])
+  await p.close()
+})
+test('Fit brings off-screen ink into view and persists the new position',async()=>{
+  const p=await local('#whiteboard')
+  await p.setViewportSize({width:450,height:600})
+  await saved(p)
+  await drawLine(p)
+  await p.click('#pan')
+  await p.mouse.move(320,250)
+  await p.mouse.down()
+  await p.mouse.move(10,250)
+  await p.mouse.up()
+  await saved(p)
+  assert.ok(!await pixels(p))
+  await p.click('#fit')
+  await saved(p)
+  assert.ok(await pixels(p))
+  await p.reload()
+  await saved(p)
+  await p.waitForFunction(()=>document.querySelector('canvas').width>300)
+  assert.ok(await pixels(p))
+  await p.close()
+})
+test('failed whiteboard write reports unsaved and retry preserves ink and undo',async()=>{
+  const p=await local('#whiteboard')
+  await saved(p)
+  await p.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put=function(...args){
+      if(this.name==='ink'){
+        IDBObjectStore.prototype.put=put
+        throw new DOMException('Full','QuotaExceededError')
+      }
+      return put.apply(this,args)
+    }
+  })
+  await p.mouse.move(80,200)
+  await p.mouse.down()
+  await p.mouse.move(260,200,{steps:8})
+  await p.mouse.up()
+  await p.waitForSelector('#retry-save:enabled')
+  assert.equal(await p.innerText('#saved'),'Unsaved')
+  assert.ok(await pixels(p))
+  await p.click('#retry-save')
+  await saved(p)
+  await p.reload()
+  await saved(p)
+  await p.waitForFunction(()=>document.querySelector('canvas').width>300)
+  assert.ok(await pixels(p))
+  await p.click('#undo')
+  await saved(p)
+  assert.ok(!await pixels(p))
+  await p.close()
+})
+test('board toolbar stays usable from narrow split panes to full screen',async()=>{
+  const p=await local('#whiteboard')
+  await saved(p)
+  for(const width of [240,320,380,420,510,650,780,1040]){
+    await p.setViewportSize({width,height:640})
+    const clipped=await p.evaluate(()=>Array.from(document.querySelectorAll('#tools button:not([hidden]),#tools select'))
+      .filter(el=>el.getBoundingClientRect().right>innerWidth || el.scrollWidth>el.clientWidth+1 || el.clientWidth<18).map(el=>el.id))
+    assert.deepEqual(clipped,[],'clipped tools at '+width+'px')
+  }
+  await p.close()
+})
+test('pen pressure samples and eraser tip through Chromium pointer events',async()=>{
+  const p=await local('#whiteboard')
+  await p.waitForSelector('#pen.active')
+  const cdp=await p.context().newCDPSession(p)
+  const event=(type,x,force,button='left')=>cdp.send('Input.dispatchMouseEvent',
+    {type,x,y:200,button,force,buttons:type==='mouseReleased'?0:(button==='left'?1:2),pointerType:'pen',clickCount:1})
+  await event('mousePressed',50,.2)
+  for(let i=1;i<=12;i++)await event('mouseMoved',50+i*10,.2+i/20)
+  await event('mouseReleased',170,0)
+  await p.waitForSelector('#undo:enabled')
+  const stroke=await p.evaluate(async()=>(await (await import('./app.mjs')).read('ink'))[0])
+  assert.ok(stroke.stylus && stroke.points.at(-1)[2]>stroke.points[0][2])
+  await event('mousePressed',130,.5,'right')
+  await event('mouseReleased',130,0,'right')
+  assert.equal(await p.evaluate(async()=>(await (await import('./app.mjs')).read('ink')).length),0)
+  await p.close()
+})
+for(const site of ['chatgpt.com','gemini.google.com']) test(site+' setup hands trusted login clicks to Chrome only',async()=>{
+  const p=await browser.newPage()
+  p.setDefaultTimeout(5000)
+  const cdp=await p.context().newCDPSession(p)
+  const calls=[]
+  cdp.on('Runtime.bindingCalled',e=>calls.push([e.name,e.payload]))
+  await cdp.send('Page.enable')
+  await cdp.send('Runtime.enable')
+  await cdp.send('Runtime.addBinding',{name:'spartanSignIn',executionContextName:'SpartanSetup'})
+  for(const file of ['signin.js','guard.js']){
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
+      ...(file==='signin.js'?{worldName:'SpartanSetup'}:{}),source:fs.readFileSync(path.join(root,file),'utf8')})
+  }
+  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:
+    '<button id="google"><span>Continue with Google</span></button><button id="chat" data-testid="login-button">Log in</button>'+
+    '<a id="account" href="https://accounts.google.com/ServiceLogin">Sign in</a><button id="ordinary">New chat</button>'+
+    '<a id="external" href="https://example.org">External</a>'}))
+  const url='https://'+site+'/'
+  await p.goto(url)
+  assert.equal(await p.evaluate(()=>typeof window.spartanSignIn),'undefined')
+  await p.evaluate(()=>document.querySelector('#google').click())
+  await p.click('#ordinary')
+  await p.click('#external')
+  assert.equal(calls.length,0)
+  for(const selector of ['#google span','#chat','#account']){
+    const next=new Promise(resolve=>cdp.once('Runtime.bindingCalled',resolve))
+    await p.click(selector)
+    await Promise.race([next,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Missing sign-in handoff '+selector)),1500))])
+  }
+  assert.deepEqual(calls,Array(3).fill(['spartanSignIn','login']))
+  assert.equal(p.url(),url)
+  await p.close()
+})
+for(const site of ['chatgpt.com','gemini.google.com']) test(site+' temporary controls, dynamic replacements, SPA routes and outbound links',async()=>{
+  const p=await browser.newPage()
+  await p.addInitScript({path:path.join(root,'guard.js')})
+  const url='https://'+site+(site==='chatgpt.com'?'/':'/app')
+  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button id="normal">New chat</button><a href="https://example.org">External</a>'}))
+  await p.goto(url)
+  await p.evaluate(()=>{
+    const icon=location.host==='chatgpt.com'?'<svg><use href="#codex-icon-incognito-light-16"></use></svg>':'<mat-icon fonticon="gemini_chat_temp"></mat-icon>'
+    document.body.insertAdjacentHTML('beforeend','<button id="temp">'+icon+'</button><button id="toggle" aria-label="Turn on temporary chat"></button>')
+    history.pushState(null,'','?temporary-chat=true')
+  })
+  assert.equal(p.url(),url)
+  for(const id of ['temp','toggle'])assert.equal(await p.isVisible('#'+id),false)
+  assert.ok(await p.isVisible('#normal'))
+  assert.ok(await p.evaluate(()=>!window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,shiftKey:true,code:'KeyN',cancelable:true}))))
+  const ordinary=site==='chatgpt.com'?'/c/123':'/app/123'
+  await p.evaluate(path=>history.pushState(null,'',path),ordinary)
+  assert.equal(new URL(p.url()).pathname,ordinary)
+  assert.equal(await p.evaluate(()=>window.open('https://example.org')===null),true)
+  assert.equal(await p.evaluate(()=>typeof window.spartanSignIn),'undefined')
+  await p.click('a')
+  assert.equal(new URL(p.url()).pathname,ordinary)
+  await p.close()
+})

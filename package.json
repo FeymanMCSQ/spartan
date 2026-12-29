@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/web.test.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438",
+    "perfect-freehand": "1.2.3"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}
