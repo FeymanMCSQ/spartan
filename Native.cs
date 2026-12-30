@@ -17,7 +17,7 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)]
     struct Handles { public IntPtr process, thread; public int pid,tid; }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
-    static extern bool CreateProcess(string file,string command,IntPtr a,IntPtr b,bool inherit,int flags,
+    static extern bool CreateProcess(string file,System.Text.StringBuilder command,IntPtr a,IntPtr b,bool inherit,int flags,
         IntPtr env,string? dir,ref Startup startup,out Handles info);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode,SetLastError=true)]
@@ -88,7 +88,8 @@ internal static class Native
     public static Process Spawn(string args,string? desktop=null,string? exe=null,bool inherit=false,bool hide=false,IntPtr job=default) {
         var si=new Startup {size=Marshal.SizeOf<Startup>(),desktop=desktop,flags=hide?1:0};
         exe??=Environment.ProcessPath!;
-        if(!CreateProcess(exe,$"\"{exe}\" {args}",0,0,inherit,0,0,null,ref si,out var info))
+        var cmd=new System.Text.StringBuilder($"\"{exe}\" {args}");
+        if(!CreateProcess(exe,cmd,0,0,inherit,0,0,null,ref si,out var info))
             throw new Win32Exception();
         try {
             if(job!=0 && !AssignProcessToJobObject(job,info.process))throw new Win32Exception();

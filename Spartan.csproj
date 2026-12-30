@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Spartan.ico</ApplicationIcon>
     <TargetFramework>net9.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -14,6 +15,7 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);out/**;node_modules/**;tests/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Spartan.ico" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" GeneratePathProperty="true" />
     <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="licenses/WebView2/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="web/**/*" CopyToOutputDirectory="PreserveNewest" />

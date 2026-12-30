@@ -7,6 +7,8 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Spartan.csproj')) {
     $appDir = Join-Path $PSScriptRoot 'out\Spartan'
 }
 $app = Join-Path $appDir 'Spartan.exe'
+$appIcon = Join-Path $appDir 'Spartan.ico'
+if (!(Test-Path -LiteralPath $appIcon -PathType Leaf)) { $appIcon = $app }
 if (!(Test-Path -LiteralPath $app -PathType Leaf)) {
     throw 'Publish Spartan with .\package.ps1 or extract the complete portable package first.'
 }
@@ -34,10 +36,10 @@ function Install-SpartanLink($folder, $name, $target, $description, $icon) {
 }
 
 foreach ($folder in $desktop, $programs) {
-    Install-SpartanLink $folder 'Spartan' $app 'Open Spartan (50 minutes). Focus starts only after confirmation.' $app
+    Install-SpartanLink $folder 'Spartan' $app 'Open Spartan (50 minutes). Focus starts only after confirmation.' $appIcon
 }
 if ($IncludeTest) {
     $test = Join-Path $PSScriptRoot 'Test Spartan - 5 minutes.cmd'
     if (!(Test-Path -LiteralPath $test -PathType Leaf)) { throw 'The test launcher is available in the source checkout only.' }
-    Install-SpartanLink $programs 'Spartan Test - 5 minutes' $test 'Open the five-minute test build with its separate profile.' $app
+    Install-SpartanLink $programs 'Spartan Test - 5 minutes' $test 'Open the five-minute test build with its separate profile.' $appIcon
 }

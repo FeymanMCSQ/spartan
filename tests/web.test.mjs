@@ -112,18 +112,20 @@ for (const [site,label] of [['chatgpt.com','Start Voice'],['gemini.google.com','
     await p.close()
   })
 }
-test('streamed text does not trigger full control scans, while text-only temporary controls remain blocked',async()=>{
+test('streamed text and reply subtrees do not trigger control scans, while text-only temporary controls remain blocked',async()=>{
   const p=await browser.newPage()
   await p.addInitScript({path:path.join(root,'guard.js')})
-  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button>New chat</button><article>Answer</article><button id="late">Other</button>'}))
-  await p.goto('https://chatgpt.com/')
+  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button>New chat</button><model-response><message-content></message-content></model-response><button id="late">Other</button>'}))
+  await p.goto('https://gemini.google.com/app')
   const scans=await p.evaluate(async()=>{
-    const answer=document.querySelector('article')
+    const answer=document.querySelector('message-content')
     let count=0
     const original=Element.prototype.querySelectorAll
     Element.prototype.querySelectorAll=function(...args){count++;return original.apply(this,args)}
-    for(let i=0;i<500;i++){
-      answer.textContent='answer '.repeat(i+1)
+    for(let i=0;i<200;i++){
+      const block=document.createElement('div')
+      block.innerHTML='<p><span>chunk '+i+'</span></p>'
+      answer.append(block)
       await Promise.resolve()
     }
     document.querySelector('#late').firstChild.data='Temporary chat'
@@ -162,7 +164,13 @@ function sample(){
 }
 test('PDF import, collection, rendering, search, resume and removal',async()=>{
   const p=await local()
-  await p.setInputFiles('#files',{name:'Notes.pdf',mimeType:'application/pdf',buffer:sample()})
+  await p.waitForSelector('#empty')
+  assert.equal(await p.locator('#filter').isVisible(),false)
+  const chooser=p.waitForEvent('filechooser')
+  await p.getByRole('button',{name:'Import PDFs'}).press('Enter')
+  await (await chooser).setFiles({name:'Notes.pdf',mimeType:'application/pdf',buffer:sample()})
+  await p.waitForSelector('#filter')
+  assert.equal(await p.innerText('#count'),'1 document')
   await p.fill('.row input','Math')
   await p.locator('.row input').blur()
   await p.selectOption('select','Math')
@@ -185,7 +193,8 @@ test('PDF import, collection, rendering, search, resume and removal',async()=>{
 })
 test('focus library cannot open a Windows file dialog',async()=>{
   const p=await local('#study')
-  await p.waitForSelector('#filter')
+  await p.waitForSelector('#empty')
+  assert.equal(await p.locator('.upload').count(),0)
   assert.equal(await p.locator('input[type=file]').count(),0)
   await p.close()
 })

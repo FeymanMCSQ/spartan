@@ -60,7 +60,8 @@ internal record Session(Guid Id, DateTimeOffset Start, DateTimeOffset End)
                     throw new OperationCanceledException("Session cancelled before startup.");
                 run.SetValue(Entry,command);
             }
-            Native.Spawn($"--guard {Environment.ProcessId}").Dispose();
+            var timingFlag=Environment.GetCommandLineArgs().Contains("--network-timing")?" --network-timing":"";
+            Native.Spawn($"--guard {Environment.ProcessId}{timingFlag}").Dispose();
         }catch{Clear();throw;}
     }
     public static void Clear(){
@@ -101,8 +102,10 @@ internal record Session(Guid Id, DateTimeOffset Start, DateTimeOffset End)
         if(!owner)return;
         using var stop=Signal("stop");
         using var ready=Signal("ready");
+        using var active=Signal("active");
         using var admitted=Signal("admitted");
         using var safe=Signal("safe");
+        var timingFlag=Environment.GetCommandLineArgs().Contains("--network-timing")?" --network-timing":"";
         IntPtr original=0,study=0,job=0;
         Process? shell=null, rescuer=null;
         var clock=Stopwatch.StartNew();
@@ -137,7 +140,8 @@ internal record Session(Guid Id, DateTimeOffset Start, DateTimeOffset End)
                 job=Native.WorkspaceJob();
                 admitted.Reset();
                 ready.Reset();
-                shell=Native.Spawn($"--study {Id}",name,job:job);
+                active.Reset();
+                shell=Native.Spawn($"--study {Id}{timingFlag}",name,job:job);
                 admitted.Set();
                 var started=Stopwatch.StartNew();
                 while(!ready.WaitOne(100)){
@@ -157,6 +161,7 @@ internal record Session(Guid Id, DateTimeOffset Start, DateTimeOffset End)
                     && StudyDesktop.DefaultHasInput()
 #endif
                     && !Activate(study,shell))throw new System.ComponentModel.Win32Exception();
+                active.Set();
             }
         }finally{
             stop.Set();
@@ -189,7 +194,7 @@ internal record Session(Guid Id, DateTimeOffset Start, DateTimeOffset End)
         try{
             safe.Set();
             while(!stop.WaitOne(100) && clock.Elapsed<remaining && Active(DateTimeOffset.UtcNow) && !Exited(guard)){
-                StudyDesktop.MinimizeBrowsers(desktop);
+                StudyDesktop.MinimizeBrowsers(desktop,this);
                 if(new[]{0x11,0x12,0x10,0x7b}.All(k=>Native.GetAsyncKeyState(k)<0))held.Start();
                 else held.Reset();
                 if(request.WaitOne(0) || held.ElapsedMilliseconds>=2500){

@@ -57,6 +57,7 @@
     const hideLabel = control => {
       if (tempLabel(control)) control.setAttribute('data-spartan-hidden','')
     }
+    const replyArea = 'model-response,message-content,[data-testid^="conversation-turn-"]'
     function inspect(node) {
       if (!node.isConnected) return
       if (node.nodeType===Node.TEXT_NODE) {
@@ -67,8 +68,9 @@
       }
       if (!(node instanceof Element)) return
       if (node.matches(controls)) hideLabel(node)
+      else if (node.closest(replyArea)) return
       else if (!node.firstElementChild && node.firstChild) inspect(node.firstChild)
-      if (node.firstElementChild) node.querySelectorAll(controls).forEach(hideLabel)
+      if (node.firstElementChild && !node.closest(replyArea)) node.querySelectorAll(controls).forEach(hideLabel)
     }
     if(document.head) document.head.append(style)
     new MutationObserver(records => {

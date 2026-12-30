@@ -45,7 +45,13 @@ internal static class Checks
                 !a.DocumentAllowed(runner.Replace("runner.html","other.html"),false) &&
                 !a.DocumentAllowed(runner.Replace("https:","http:"),false),
                 "ChatGPT renderer limited to the exact HTTPS frame host and runner");
-            Assert(b.DocumentAllowed(helper+"?test=1",false) && !b.DocumentAllowed(helper,true) &&
+            Assert(b.DocumentAllowed(helper+"?test=1",false) &&
+                b.DocumentAllowed("https://gemini.google.com/u/0/_/bscframe?test=1",false) &&
+                !b.DocumentAllowed(helper,true) &&
+                !b.DocumentAllowed("https://gemini.google.com/u/0/_/bscframe",true) &&
+                b.DocumentAllowed("https://ogs.google.com/u/0/widget/app",false) &&
+                !b.DocumentAllowed("https://ogs.google.com/u/0/widget/app",true) &&
+                !a.DocumentAllowed("https://ogs.google.com/u/0/widget/app",false) &&
                 !a.DocumentAllowed(helper,false) && !b.DocumentAllowed(helper+"/other",false) &&
                 !b.DocumentAllowed("https://gemini.google.com/_/other",false) &&
                 !b.DocumentAllowed("https://gemini.google.com:8443/_/bscframe",false) &&
@@ -138,7 +144,9 @@ internal static class Checks
             using var stop=session.Signal("stop");
             using var guard=Native.Spawn("--resume");
             try{
-                Assert(guard.WaitForExit(140000) && guard.ExitCode==0 && File.Exists(Path.Combine(root,"passed")),"Both sites responsive during focus");
+                var finished=guard.WaitForExit(140000);
+                var passed=File.Exists(Path.Combine(root,"passed"));
+                Assert(finished && guard.ExitCode==0 && passed,$"Both sites responsive during focus (finished={finished}, exit={(finished?guard.ExitCode.ToString("X"):"timeout")}, passed={passed})");
             }finally{stop.Set();guard.WaitForExit(10000);}
             return 0;
         }catch(Exception e){Note(e.ToString());return 1;}
@@ -176,6 +184,7 @@ internal static class Checks
                    status[1].GetString()!="loading" && status[5].GetBoolean() && (i!=0 || await browser.ChatStatus()=="ready")){
                     Note($"{name} host {browser.BeforeNavigationMs} ms, initial {browser.InitialScheme}, ready {browser.Started.ElapsedMilliseconds} ms; navigation start to first byte, DOM ready, now (ms) "+
                         await browser.Evaluate("(()=>{let n=performance.getEntriesByType('navigation')[0];return [n?.responseStart,n?.domInteractive,performance.now()].map(Math.round)})()"));
+                    Assert(!browser.MinimizedBeforeHosting,name+" was not minimized during focus startup");
                     Assert(Native.GetParent(browser.Window)==pane.Handle && Native.IsWindowVisible(browser.Window) &&
                         !Native.IsIconic(browser.Window) && status[2].GetString()=="visible" && status[3].GetInt32()>100 &&
                         status[4].GetInt32()>100,name+" visible "+status);
@@ -267,8 +276,22 @@ internal static class Checks
             form.Browser(0)==chat && Session.Current()==null,
             $"{Session.Duration.TotalMinutes} min: Start focus shows timer confirmation, Cancel preserves ChatGPT without opening Chrome (dialog '{caption}')");
     }
+    static void CheckToolbar(Shell form){
+        var original=form.ClientSize;
+        try{
+            foreach(int width in new[]{704,860,1099,1100,1209,1210,1440}){
+                form.ClientSize=new Size(width,original.Height);
+                var bar=form.Controls.OfType<Panel>().Single(p=>p.Controls.OfType<ToolButton>().Any());
+                var items=bar.Controls.Cast<Control>().Where(b=>b.Visible).OrderBy(b=>b.Left).ToArray();
+                Assert(items.Length==10 && items.All(b=>bar.ClientRectangle.Contains(b.Bounds))
+                    && items.Zip(items.Skip(1)).All(pair=>pair.First.Right<=pair.Second.Left),
+                    $"Toolbar controls fit without overlap at {form.ClientSize.Width}px");
+            }
+        }finally{form.ClientSize=original;}
+    }
     static async Task CheckInput(Shell form){
         await WaitUntil(()=>!form.Busy(0) && !form.Busy(1),"Both offline editors loaded");
+        CheckToolbar(form);
         // Let the newly created textarea and rich-text editor reach the compositor.
         await Task.Delay(350);
         int count=0;

@@ -17,11 +17,33 @@ async function library() {
   rendering?.cancel()
   pdf?.loadingTask.destroy()
   pdf=null
-  main.innerHTML=`<nav><label class="upload">Import PDFs<input id="files" type="file" accept="application/pdf,.pdf" hidden multiple></label>
-    <input id="filter" type="search" placeholder="Filter by name" aria-label="Filter by name"><select aria-label="Collection"><option value="">All collections</option></select></nav>
-    <section><h1>PDF library</h1><div id="list"></div></section>`
+  const study=location.hash==='#study'
+  const upload=study?'':'<button class="upload">Import PDFs</button><input id="files" type="file" accept="application/pdf,.pdf" hidden multiple>'
   await put('view','pdf',null)
   const docs=(await read('docs')).sort((a,b)=>a.name.localeCompare(b.name))
+  main.innerHTML=`<section id="library">
+    <header><h1>PDF library</h1><span id="count" role="status"></span>${docs.length?upload:''}</header>
+    <div id="filters" ${docs.length?'':'hidden'}>
+      <input id="filter" type="search" placeholder="Search by name" aria-label="Search by name">
+      <select aria-label="Collection"><option value="">All collections</option></select>
+    </div>
+    <div id="list"></div>
+    ${docs.length?'':`<div id="empty">
+      <svg viewBox="0 0 160 124" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" aria-hidden="true">
+        <circle cx="80" cy="62" r="58" fill="#1b1f26"/>
+        <g transform="rotate(-14 80 62)" stroke="#667080"><rect x="44" y="25" width="61" height="78" rx="7" fill="#272d36"/></g>
+        <g transform="rotate(8 80 62)" stroke="currentColor">
+          <path d="M66 19h36l18 18v52a6 6 0 0 1-6 6H66a6 6 0 0 1-6-6V25a6 6 0 0 1 6-6Z" fill="#292623"/>
+          <path d="M102 19v18h18M73 52h34M73 62h34M73 72h19"/>
+          <path d="M72 19v20l6-4 6 4V19" fill="currentColor"/>
+        </g>
+        <path d="M29 18v12m-6-6h12m97 56v8m-4-4h8" stroke="currentColor"/>
+      </svg>
+      <h2>Bring your notes here</h2>
+      <p>${study?'Import PDFs before starting your next focus session.':'Read and search your PDFs alongside a chat or whiteboard. Copies stay on this computer.'}</p>
+      ${upload}
+    </div>`}
+  </section>`
   const select=$('select')
   for(const folder of new Set(docs.map(d=>d.folder).filter(Boolean))) select.add(new Option(folder,folder))
   function show() {
@@ -49,14 +71,15 @@ async function library() {
       }
       list.append(row)
     }
-    if(!list.childElementCount)list.textContent=docs.length?'No matching documents.':'Import a PDF to read it here. Copies stay on this computer.'
+    const count=list.childElementCount
+    $('#count').textContent=docs.length?count+' of '+docs.length:''
+    if(count===docs.length)$('#count').textContent=count===1?'1 document':count?count+' documents':''
+    if(!count && docs.length)list.textContent='No matching documents.'
   }
   select.onchange=$('#filter').oninput=show
   show()
-  if(location.hash==='#study'){
-    $('.upload').replaceWith(document.createTextNode('Import PDFs before focus'))
-    return
-  }
+  if(study)return
+  $('.upload').onclick=()=>$('#files').click()
   $('#files').onchange=async e=>{
     const files=Array.from(e.target.files)
     main.inert=true
@@ -82,7 +105,7 @@ async function open(id,initial=1) {
   pdf=loaded;page=initial;zoom=1;hits=[];current=-1
   main.innerHTML=`<nav><button id="back">‹ Library</button><button id="prev" title="Previous page">‹</button>
     <input type="number" id="page" min="1" aria-label="Page"><span id="pages"></span><button id="next" title="Next page">›</button>
-    <button id="minus">−</button><button id="fit">Fit</button><button id="plus">+</button>
+    <button id="minus" aria-label="Zoom out">−</button><button id="fit" title="Fit to width">Fit</button><button id="plus" aria-label="Zoom in">+</button>
     <input id="find" type="search" placeholder="Find in PDF" aria-label="Find in PDF">
     <button id="search">Find</button><span id="status"></span><button id="up" title="Previous match">↑</button><button id="down" title="Next match">↓</button></nav>
     <div id="paper"><div id="sheet"></div></div>`

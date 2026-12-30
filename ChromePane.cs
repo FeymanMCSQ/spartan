@@ -9,7 +9,7 @@ namespace Spartan;
 
 // Only connects to the Chrome child created here. Two anonymous inherited
 // handles carry commands and events. No TCP debugging listener is opened.
-internal sealed class ChromePane(bool gpt, string root) : IDisposable
+internal sealed class ChromePane(bool gpt, string root, Session? activeSession = null) : IDisposable
 {
     public string Home => gpt?"https://chatgpt.com/":"https://gemini.google.com/app";
     string Profile => Path.Combine(root,gpt?"ChatGPT":"Gemini");
@@ -27,6 +27,7 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
     readonly AnonymousPipeServerStream receive=new(PipeDirection.In,HandleInheritability.Inheritable);
     readonly ConcurrentDictionary<int,TaskCompletionSource<JsonElement>> pending=new();
     static readonly object launch=new();
+    Mutex? hostedClaim;
     int counter;
     public Process? Process {get;private set;}
     public IntPtr Window {get;private set;}
@@ -60,11 +61,12 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
            !u.IsDefaultPort || u.UserInfo!="")return false;
         // The verification widget can also load an iframe on the site's own
         // origin. It must never become a top-level destination.
-        return (!gpt && u.Host=="gemini.google.com" && u.AbsolutePath=="/_/bscframe")
+        return (!gpt && u.Host=="gemini.google.com" && Regex.IsMatch(u.AbsolutePath,@"^/(?:u/\d+/)?_/bscframe$"))
             // ChatGPT draws even plain text replies in a versioned runner.
             || (gpt && u.Host=="cdn.platform.openai.com" &&
                 Regex.IsMatch(u.AbsolutePath,@"^/deployments/dil/(?:[a-zA-Z0-9_-]+/)*runner\.html$"))
             || (gpt && u.Host=="chatgpt.com" && u.AbsolutePath.StartsWith("/cdn-cgi/challenge-platform/",StringComparison.Ordinal))
+            || (!gpt && u.Host is "ogs.google.com" or "apis.google.com" or "clients6.google.com" or "waa-pa.googleapis.com")
             || u.Host is "accounts.google.com" or "challenges.cloudflare.com" or "www.google.com"
             || u.Host.EndsWith(".googleusercontent.com") || u.Host.EndsWith(".oaiusercontent.com");
     }
@@ -149,7 +151,7 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
                             if(packet.TryGetProperty("result",out var result))wait.TrySetResult(result.Clone());
                             else wait.TrySetException(new IOException(packet.GetProperty("error").GetProperty("message").GetString()));
                         }
-                    }else if(packet.TryGetProperty("method",out var name))Handle(name.GetString(),packet.GetProperty("params"));
+                    }else if(packet.TryGetProperty("method",out var name))Handle(name.GetString(),packet.GetProperty("params").Clone());
                     message.SetLength(0);pos=end+1;
                 }
             }
@@ -197,6 +199,10 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
                 var info=args.GetProperty("targetInfo");
                 var id=info.GetProperty("targetId").GetString();
                 if(id!=target)await Send("Target.closeTarget",new{targetId=id});
+                else if(args.TryGetProperty("waitingForDebugger",out var waiting) && waiting.GetBoolean() &&
+                    args.TryGetProperty("sessionId",out var sid)){
+                    await Send("Runtime.runIfWaitingForDebugger",new{},page:true);
+                }
             }else if(method=="Fetch.requestPaused"){
                 var requestId=args.GetProperty("requestId").GetString();
                 var raw=args.GetProperty("request").GetProperty("url").GetString()!;
@@ -215,7 +221,8 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
 #endif
                 if(DocumentAllowed(raw,main))await Send("Fetch.continueRequest",new{requestId},true);
                 else {
-                    timing?.Note(main?"blocked page":"blocked frame");
+                    var host=Uri.TryCreate(raw,UriKind.Absolute,out var blockedUrl)?blockedUrl.Host:"unknown";
+                    timing?.Note((main?"blocked page ":"blocked frame ")+host);
                     await Send("Fetch.failRequest",new{requestId,errorReason="BlockedByClient"},true);
                 }
             }else if(method=="Page.navigatedWithinDocument" && args.GetProperty("frameId").GetString()==frame &&
@@ -346,8 +353,13 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
                 }
                 requestAnimationFrame(tick)
               }
+              const composer='[contenteditable="true"][role="textbox"],rich-textarea [contenteditable="true"],textarea[aria-label*="gemini" i]'
               addEventListener('click',e=>{
-                if(e.isTrusted && e.target.closest('button[aria-label*="send" i],button.send-button'))start()
+                if(e.isTrusted && e.target.closest?.('button[aria-label*="send" i],button.send-button'))start()
+              },true)
+              addEventListener('keydown',e=>{
+                if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.isComposing && !e.repeat &&
+                   e.target.closest?.(composer))start()
               },true)
             }
             """},true);
@@ -362,10 +374,12 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
 #endif
         lock(launch){
             string pipes=send.GetClientHandleAsString()+","+receive.GetClientHandleAsString();
-            string options=fixtureFlags+"--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion "+
+            string options=fixtureFlags+"--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding "+
+                "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling "+
                 "--disable-extensions --disable-session-crashed-bubble --window-size=1000,800 --app=about:blank";
             Process=Native.Spawn($"{Flags} --remote-debugging-pipe --remote-debugging-io-pipes={pipes} "+options,
                 exe:Browser,inherit:true);
+            if(activeSession!=null)hostedClaim=new Mutex(true,activeSession.Key("chrome-"+Process.Id));
             send.DisposeLocalCopyOfClientHandle();receive.DisposeLocalCopyOfClientHandle();
         }
         // Receive uses blocking pipe reads for the lifetime of the pane. Keep
@@ -412,7 +426,7 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
             setup.Add(Send("Runtime.addBinding",new{name="spartanFocus",executionContextName=worldName},true));
         }
         if(timing!=null){
-            timing.Note("start pane");
+            timing.Note(activeSession!=null?"start pane focus":"start pane setup");
             setup.Add(StartTiming());
         }
         if(!gpt)setup.Add(Send("Page.addScriptToEvaluateOnNewDocument",new{worldName,
@@ -521,6 +535,17 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
             Native.SetWindowPos(Window,0,0,-top,host.ClientSize.Width,host.ClientSize.Height+top,0x14))
             lastSize=host.ClientSize;
     }
+    public void Wake(Panel host){
+        if(Window==0 || !Running || Native.GetParent(Window)!=host.Handle)return;
+        if(Native.IsIconic(Window))Native.ShowWindow(Window,9);
+        else if(!Native.IsWindowVisible(Window))Native.ShowWindow(Window,4);
+        Resize(host);
+        _=WakeRenderer();
+    }
+    async Task WakeRenderer(){
+        try{if(Running && session!=null)await Send("Page.bringToFront",page:true);}
+        catch{}
+    }
     public async Task Shutdown(){
         if(Running)try{await Send("Browser.close").WaitAsync(TimeSpan.FromSeconds(2));}catch{}
         try{
@@ -540,6 +565,6 @@ internal sealed class ChromePane(bool gpt, string root) : IDisposable
         if(disposed)return;
         disposed=true;
         try{if(Process is {HasExited:false})Process.Kill();}catch(Exception e){Program.Log(e);}
-        send.Dispose();receive.Dispose();Process?.Dispose();
+        send.Dispose();receive.Dispose();Process?.Dispose();hostedClaim?.Dispose();
     }
 }

@@ -32,15 +32,21 @@ internal static class StudyDesktop
     }
 
     // Only top-level browser windows on this session's private desktop.
-    // The two parented study windows are children. No window on Default, no
-    // security process and no unrelated process lifetime is managed here.
-    public static void MinimizeBrowsers(IntPtr study){
+    // The two parented study windows are children, and Spartan's own spawning
+    // panes hold a session-scoped claim mutex until reparenting completes.
+    // No window on Default, no security process and no unrelated process
+    // lifetime is managed here.
+    public static void MinimizeBrowsers(IntPtr study,Session? session=null){
         if(study==0)return;
         Native.EnumDesktopWindows(study,(hwnd,_)=>{
             try{
                 if(!Native.IsWindowVisible(hwnd)||Native.IsIconic(hwnd)||Native.GetParent(hwnd)!=0)return true;
                 Native.GetWindowThreadProcessId(hwnd,out int pid);
                 if(pid<=0 || pid==Environment.ProcessId)return true;
+                if(session!=null && Mutex.TryOpenExisting(session.Key("chrome-"+pid),out var claimed)){
+                    claimed.Dispose();
+                    return true;
+                }
                 using var process=Process.GetProcessById(pid);
                 if(!Browsers.Contains(process.ProcessName))return true;
                 Native.GetWindowThreadProcessId(hwnd,out int again);

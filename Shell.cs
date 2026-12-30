@@ -11,15 +11,17 @@ internal sealed class Shell : Form
     readonly string root;
     readonly Session? session;
     readonly EventWaitHandle? stop;
-    readonly Panel bar=new(),divider=new(){Cursor=Cursors.VSplit,BackColor=Color.FromArgb(48,48,48)};
+    readonly Panel bar=new(),divider=new(){Cursor=Cursors.VSplit,BackColor=Color.FromArgb(44,50,59)};
+    readonly ToolTip hints=new();
+    readonly Icon helmet=new(Path.Combine(AppContext.BaseDirectory,"Spartan.ico"),64,64);
     readonly Panel[] panes=Enumerable.Range(0,4).Select(_=>new Panel{Visible=false}).ToArray();
-    readonly Button[] tabs;
-    readonly Button split,sign,focus,snip,voice;
+    readonly ToolButton[] tabs;
+    readonly ToolButton split,sign,focus,snip,voice;
     Snip? selector;
     Keys snipKey;
     DateTime feedbackUntil;
 #if SPARTAN_TEST_EXIT
-    readonly Button? exitTest;
+    readonly ToolButton? exitTest;
 #endif
     readonly Label timer=new(){TextAlign=ContentAlignment.MiddleCenter,Font=new Font("Consolas",15,FontStyle.Bold)};
     readonly System.Windows.Forms.Timer tick=new(){Interval=200};
@@ -34,6 +36,16 @@ internal sealed class Shell : Form
     bool leaving,dragging,allowClose;
     bool chatVerification;
     string SettingsPath=>Path.Combine(root,"layout.json");
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+    protected override void OnHandleCreated(EventArgs e){
+        base.OnHandleCreated(e);
+        if(FormBorderStyle!=FormBorderStyle.None && !SystemInformation.HighContrast){
+            const int immersiveDarkMode=20;
+            int enabled=1;
+            DwmSetWindowAttribute(Handle,immersiveDarkMode,ref enabled,sizeof(int));
+        }
+    }
     public Shell(Session? active,string? testRoot=null,bool chatSetup=false) {
         root=testRoot??Session.Root;
         session=active;
@@ -43,7 +55,7 @@ internal sealed class Shell : Form
         if(state.Left is <0 or >3 || state.Right is <0 or >3 || state.Left==state.Right)state=new();
         state=state with{Ratio=Math.Clamp(state.Ratio,.22,.78)};
         selected=state.Left;
-        Text="Spartan"; BackColor=Color.FromArgb(16,16,16);ForeColor=Color.WhiteSmoke;
+        Text="Spartan"; Icon=helmet; BackColor=Color.FromArgb(16,18,22);ForeColor=Color.WhiteSmoke;
         Font=new Font("Segoe UI",10);
         MinimumSize=new Size(720,480);
         Size=new Size(1200,820);
@@ -55,7 +67,7 @@ internal sealed class Shell : Form
         }else if(testRoot==null)WindowState=FormWindowState.Maximized;
         Controls.AddRange(panes);
         Controls.AddRange([divider,bar]);
-        bar.BackColor=Color.FromArgb(23,23,23);
+        bar.BackColor=ToolButton.Surface;
         tabs=new[]{"ChatGPT","Gemini","PDFs","Whiteboard"}.Select((name,i)=>Make(name,()=>Choose(i))).ToArray();
         split=Make("Split",Toggle);
         sign=Make("Sign in",async()=>await Login(selected));
@@ -70,12 +82,20 @@ internal sealed class Shell : Form
                 stop!.Set();
                 UpdateTime();
             });
-            exitTest.BackColor=Color.FromArgb(167,45,43);
+            exitTest.Tone=Tone.Warning;
             exitTest.AccessibleDescription="Immediately end this test session and return to Windows.";
         }
 #endif
         focus=Make(session==null?"Start focus":"Emergency",async()=>await Confirm());
+        focus.Tone=session==null?Tone.Primary:Tone.Warning;
+        hints.SetToolTip(voice,voice.AccessibleDescription);
+        hints.SetToolTip(snip,snip.AccessibleDescription);
+        hints.SetToolTip(divider,"Drag to resize. Double-click for equal panes.");
+        bar.Paint+=PaintBar;
         bar.Controls.Add(timer);
+        divider.MouseEnter+=(_,_)=>divider.BackColor=ToolButton.Amber;
+        divider.MouseLeave+=(_,_)=>divider.BackColor=Color.FromArgb(44,50,59);
+        divider.DoubleClick+=(_,_)=>{state=state with{Ratio=.5};Arrange();Save();};
         divider.MouseDown+=(_,e)=>{dragging=true;divider.Capture=true;};
         divider.MouseUp+=(_,e)=>{dragging=false;divider.Capture=false;Save();};
         divider.MouseMove+=(_,e)=>{
@@ -89,14 +109,22 @@ internal sealed class Shell : Form
         Shown+=(_,_)=>{
             hook=Native.SetWindowsHookEx(13,keyboard,Native.GetModuleHandle(null),0);
             if(hook==0 && session!=null){stop!.Set();return;}
+            UpdateTime();
+            tick.Tick+=(_,_)=>UpdateTime();tick.Start();
+            if(session!=null){
+                using var ready=session.Signal("ready");
+                using var active=session.Signal("active");
+                ready.Set();
+                // Wait briefly for the supervisor to switch input onto the study
+                // desktop so Chrome initializes on an active desktop instead of an
+                // inactive background desktop.
+                active.WaitOne(1500);
+            }
             if(chatSetup && session==null){
                 // Reserve the profile for normal Chrome before loading any study pane.
                 _=Login(0);
                 Choose(0);
             }else RefreshLayout();
-            UpdateTime();
-            tick.Tick+=(_,_)=>UpdateTime();tick.Start();
-            using var ready=session?.Signal("ready");ready?.Set();
         };
         FormClosing+=async(_,e)=>{
             if(allowClose||e.CloseReason==CloseReason.WindowsShutDown ||
@@ -105,15 +133,29 @@ internal sealed class Shell : Form
             if(session==null && !leaving)await ExitShell(false);
         };
         FormClosed+=(_,_)=>{
-            tick.Dispose();stop?.Dispose();
+            tick.Dispose();stop?.Dispose();hints.Dispose();helmet.Dispose();
             if(hook!=0)Native.UnhookWindowsHookEx(hook);
             foreach(var b in browsers)b?.Dispose();
         };
     }
-    Button Make(string label,Action action){
-        var b=new Button{Text=label,FlatStyle=FlatStyle.Flat,ForeColor=ForeColor,BackColor=bar.BackColor,Cursor=Cursors.Hand};
-        b.FlatAppearance.BorderSize=0;b.Click+=(_,_)=>action();
+    ToolButton Make(string label,Action action){
+        var b=new ToolButton{Text=label};
+        b.Click+=(_,_)=>action();
         bar.Controls.Add(b);return b;
+    }
+    void PaintBar(object? sender,PaintEventArgs e){
+        var g=e.Graphics;
+        int h=bar.Height, pad=h/5, size=h*2/3;
+        g.DrawIcon(helmet,new Rectangle(pad,(h-size)/2,size,size));
+        if(tabs[0].Left>h*2){
+            using var face=new Font("Segoe UI",h*.26f,FontStyle.Bold,GraphicsUnit.Pixel);
+            TextRenderer.DrawText(g,"SPARTAN",face,new Rectangle(pad+size+4,0,tabs[0].Left-size-pad-4,h),
+                ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+        }
+        using var rule=new Pen(Color.FromArgb(53,59,69));
+        int x=(tabs[^1].Right+split.Left)/2;
+        g.DrawLine(rule,x,h/4,x,h-h/4);
+        g.DrawLine(rule,0,h-1,bar.Width,h-1);
     }
     void UpdateTime(){
         if(snip.Text!="Snip" && DateTime.UtcNow>=feedbackUntil)snip.Text="Snip";
@@ -148,41 +190,55 @@ internal sealed class Shell : Form
         for(int i=0;i<4;i++){
             bool visible=i==state.Left || (state.Split&&i==state.Right);
             panes[i].Visible=visible;
-            tabs[i].BackColor=i==selected?Color.WhiteSmoke:visible?Color.FromArgb(65,65,65):bar.BackColor;
-            tabs[i].ForeColor=i==selected?Color.Black:Color.WhiteSmoke;
+            tabs[i].Tone=i==selected?Tone.Selected:visible?Tone.Secondary:Tone.Plain;
+            tabs[i].AccessibleDescription=i==selected?"Selected":visible?"Open in split view":"";
+            tabs[i].Invalidate();
         }
         split.Text=state.Split?"Single":"Split";
+        hints.SetToolTip(split,state.Split?"Show only the selected workspace":"Show two workspaces side by side");
         sign.Visible=session==null && selected<2;
         voice.Visible=selected<2;
         UpdateSignButton();
         divider.Visible=state.Split;
         Arrange();
         Save();
+        if(state.Left<2 && browsers[state.Left]?.Running==true)browsers[state.Left]!.Wake(panes[state.Left]);
+        if(state.Split && state.Right<2 && browsers[state.Right]?.Running==true)browsers[state.Right]!.Wake(panes[state.Right]);
         _=LoadPane(state.Left);
         if(state.Split)_=LoadPane(state.Right);
     }
     internal void Arrange(){
         if(ClientSize.Width<100 || WindowState==FormWindowState.Minimized)return;
         var w=ClientSize.Width;
-        double scale=Math.Min(DeviceDpi/96d,w/950d);
+        double scale=Math.Min(DeviceDpi/96d,w/860d);
         int D(int n)=>(int)Math.Round(n*scale);
-        int h=D(50),gap=D(7),x=gap;
+        bool compact=w<D(1100);
+        int h=D(56),gap=D(6),x=D(w>=D(1210)?144:58);
         bar.SetBounds(0,0,w,h);
-        int[] widths=[95,82,62,120,77,86];
-        int index=0;
-        foreach(var b in tabs.Concat([split,sign])){
-            int width=D(widths[index++]);
-            b.SetBounds(x,gap,width,h-2*gap);x+=width+gap;
+        void Place(ToolButton b,int width){
+            b.Compact=compact;
+            b.SetBounds(x,D(10),D(width),D(36));
+            x=b.Right+D(3);
         }
-        snip.SetBounds(session==null && selected>=2?sign.Left:x,gap,D(72),h-2*gap);
-        voice.SetBounds(snip.Right+gap,gap,D(72),h-2*gap);
+        int[] widths=compact?[78,68,52,100]:[105,94,80,125];
+        for(int i=0;i<tabs.Length;i++)Place(tabs[i],widths[i]);
+        x+=D(18);
+        Place(split,compact?40:88);
+        if(session==null && selected<2)Place(sign,compact?72:96);
 #if SPARTAN_TEST_EXIT
-        // Sign-in is only available during setup, so its space is free in focus.
-        if(exitTest!=null)exitTest.Bounds=sign.Bounds;
+        if(exitTest!=null)Place(exitTest,80);
 #endif
-        focus.SetBounds(w-D(124),gap,D(116),h-2*gap);
-        focus.BackColor=Color.FromArgb(47,47,47);
-        timer.SetBounds(w-D(222),0,D(96),h);
+        Place(snip,compact?56:80);
+        Place(voice,compact?62:89);
+        x=w-D(compact?112:136);
+        Place(focus,compact?102:122);
+        timer.SetBounds(focus.Left-D(94),0,D(94),h-1);
+        if(timer.Font.Height>h*.55 || timer.Font.Height<h*.36){
+            var old=timer.Font;
+            timer.Font=new Font("Consolas",h*.35f,FontStyle.Bold,GraphicsUnit.Pixel);
+            old.Dispose();
+        }
+        bar.Invalidate();
         int mid=(int)(w*state.Ratio),height=ClientSize.Height-h;
         panes[state.Left].SetBounds(0,h,state.Split?mid:w,height);
         if(state.Split){
@@ -240,7 +296,7 @@ internal sealed class Shell : Form
             }else{
                 if(hook==0)throw new IOException("Chrome shortcuts could not be restricted. Reopen Spartan.");
                 if(logins[i] is {HasExited:false})throw new IOException("Finish signing in and close the sign-in window.");
-                var chrome=browsers[i]=new ChromePane(i==0,root);
+                var chrome=browsers[i]=new ChromePane(i==0,root,session);
                 chrome.FocusRequested+=()=>FocusBrowser(i,chrome);
                 if(session!=null)chrome.ChooseFiles=multiple=>StudyFiles.Pick(this,multiple,i==0?"ChatGPT":"Gemini");
                 else chrome.SignInRequested+=async()=>{

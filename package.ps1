@@ -19,7 +19,7 @@ $archive = Join-Path $PSScriptRoot 'out\Spartan-win-x64.zip'
 $tmp = Join-Path $PSScriptRoot ('out\'+[guid]::NewGuid().ToString()+'.zip')
 [System.IO.Compression.ZipFile]::CreateFromDirectory($folder,$tmp,[System.IO.Compression.CompressionLevel]::Fastest,$true)
 Move-Item -LiteralPath $tmp -Destination $archive -Force
-Compress-Archive -Path *.cs,*.csproj,*.cmd,*.md,package.json,package-lock.json,package.ps1,Install-SpartanShortcuts.ps1,web,tests,.gitignore -DestinationPath out\Spartan-source.zip -Force
+Compress-Archive -Path *.cs,*.csproj,*.cmd,*.md,Spartan.ico,package.json,package-lock.json,package.ps1,Install-SpartanShortcuts.ps1,web,tests,.gitignore -DestinationPath out\Spartan-source.zip -Force
 foreach ($zip in Get-ChildItem -Path 'out\Spartan-*.zip') {
     $read = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
     try {

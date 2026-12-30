@@ -8,7 +8,9 @@ export async function start(){
       <small id="saved" role="status">Loading…</small><button id="retry-save" hidden>Retry</button>
     </div>
     <div class="group drawing">
-      <button id="pen">Pen</button><button id="erase">Eraser</button><button id="pan">Pan</button>
+      <button id="pen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 18l1-5L14 2l4 4L7 17zM11 5l4 4M12 18h6"/></svg>Pen</button>
+      <button id="erase"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 12 12 2l6 6-9 9H7zM6 8l6 6M8 17h10"/></svg>Eraser</button>
+      <button id="pan"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M2 10h16M7 5l3-3 3 3M7 15l3 3 3-3M5 7l-3 3 3 3M15 7l3 3-3 3"/></svg>Pan</button>
       <select id="width" aria-label="Pen width"><option value="2">Fine</option><option value="4">Medium</option><option value="8">Bold</option></select>
     </div>
     <div class="group">
@@ -48,6 +50,7 @@ export async function start(){
   let tool='pen',active,space=false
   function status(){
     $('#saved').textContent=failed?'Unsaved':busy||pending.size?'Saving…':'Saved'
+    $('#saved').dataset.state=failed?'failed':busy||pending.size?'pending':'saved'
     $('#retry-save').hidden=!failed
     $('#retry-save').disabled=pending.size>0
     // Keep the visible edit until a complete rewrite can restore consistent history.
@@ -255,7 +258,7 @@ export async function start(){
       let step=24*view.z
       while(step<14)step*=2
       while(step>45)step/=2
-      ctx.fillStyle='#414141'
+      ctx.fillStyle='#434b58'
       for(let x=view.x%step;x<canvas.clientWidth;x+=step){
         for(let y=view.y%step;y<canvas.clientHeight;y+=step)ctx.fillRect(x,y,1.5,1.5)
       }
