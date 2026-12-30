@@ -42,9 +42,16 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
     public Func<bool,string[]>? ChooseFiles {get;set;}
     SynchronizationContext? ui;
     int choosing;
-    readonly NetworkTiming? timing=Environment.GetCommandLineArgs().Contains("--network-timing") ? new(gpt):null;
-    bool QuietGemini=>!gpt && timing==null;
-    int documentId;
+    static bool TimingEnabled => Environment.GetCommandLineArgs().Contains("--network-timing")
+#if SPARTAN_TEST_EXIT
+#if DEBUG
+        || Checks.IsolatedRoot == null
+#else
+        || true
+#endif
+#endif
+        ;
+    readonly NetworkTiming? timing=TimingEnabled ? new(gpt):null;
     const string SetupWorld="SpartanSetup";
 
     public bool Allowed(string raw){
@@ -66,7 +73,8 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
             || (gpt && u.Host=="cdn.platform.openai.com" &&
                 Regex.IsMatch(u.AbsolutePath,@"^/deployments/dil/(?:[a-zA-Z0-9_-]+/)*runner\.html$"))
             || (gpt && u.Host=="chatgpt.com" && u.AbsolutePath.StartsWith("/cdn-cgi/challenge-platform/",StringComparison.Ordinal))
-            || (!gpt && u.Host is "ogs.google.com" or "apis.google.com" or "clients6.google.com" or "waa-pa.googleapis.com")
+            || (!gpt && (u.Host is "ogs.google.com" or "apis.google.com" or "clients6.google.com" or "waa-pa.googleapis.com"
+                || u.Host.EndsWith(".googleapis.com") || u.Host.EndsWith(".gstatic.com")))
             || u.Host is "accounts.google.com" or "challenges.cloudflare.com" or "www.google.com"
             || u.Host.EndsWith(".googleusercontent.com") || u.Host.EndsWith(".oaiusercontent.com");
     }
@@ -83,7 +91,7 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
         var response=await Send("Runtime.evaluate",new{contextId,expression,userGesture=!checkOnly,awaitPromise=true,returnByValue=true},true);
         return response.GetProperty("result").GetProperty("value").GetString()??"unavailable";
     }
-    async Task<JsonElement> Send(string method,object? args=null,bool page=false,bool waitForInput=false){
+    async Task<JsonElement> Send(string method,object? args=null,bool page=false){
         ObjectDisposedException.ThrowIf(disposed,this);
         int id=Interlocked.Increment(ref counter);
         var reply=new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,39 +101,10 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
             if(page)payload["sessionId"]=session;
             var bytes=Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload)+"\0");
             await Task.Run(()=>{lock(send)send.Write(bytes);}).WaitAsync(TimeSpan.FromSeconds(6));
-            // The isolated inbox sleeps until a user action, navigation or pipe closure.
-            if(waitForInput)return await reply.Task;
             return await reply.Task.WaitAsync(TimeSpan.FromSeconds(method is "Runtime.evaluate" or "Page.navigate"?30:12));
         }catch(TimeoutException ex){
             throw new TimeoutException($"Chrome did not respond to {method}.",ex);
         }finally{pending.TryRemove(id,out _);}
-    }
-    // One outstanding promise per Gemini document replaces the subscription to
-    // all console, exception and context events. Only two fixed signals cross it.
-    async Task ListenForInput(string frameId,int generation){
-        bool Current()=>!disposed && generation==Volatile.Read(ref documentId);
-        while(Current()){
-            try{
-                var world=await Send("Page.createIsolatedWorld",new{frameId,worldName=SetupWorld},true);
-                var contextId=world.GetProperty("executionContextId").GetInt32();
-                while(Current()){
-                    var response=await Send("Runtime.evaluate",new{contextId,
-                        expression="globalThis.spartanNext?.()",awaitPromise=true,returnByValue=true},true,waitForInput:true);
-                    if(!Current())return;
-                    if(!response.GetProperty("result").TryGetProperty("value",out var value))break;
-                    var signal=value.GetString();
-                    if(signal is "focus" or "login")ui!.Post(_=>{
-                        if(!Current() || !Running)return;
-                        if(signal=="focus")FocusRequested?.Invoke();
-                        else SignInRequested?.Invoke();
-                    },null);
-                }
-            }catch(Exception e) when(e is IOException or TimeoutException or ObjectDisposedException){
-                if(!Current() || !Running)return;
-            }
-            // During a document swap the frame can exist before its scripts run.
-            await Task.Delay(300);
-        }
     }
     void Listen(){
         try{
@@ -157,7 +136,6 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
             }
         }catch(Exception e){if(!disposed)Program.Log(e);}
         finally{
-            Interlocked.Increment(ref documentId);
             foreach(var p in pending.Values)p.TrySetException(new IOException("Chrome closed. Close any remaining Spartan sign-in windows and retry."));
             if(!disposed)Closed?.Invoke();
         }
@@ -166,7 +144,8 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
         try{
             if(method=="Runtime.bindingCalled" && timing!=null && args.GetProperty("name").GetString()=="spartanPerf"){
                 var label=args.GetProperty("payload").GetString();
-                if(label is "send" or "busy" or "answer" or "paint" or "idle" or "hidden" or "visible" or "frame-gap" or "response-node")
+                if(label is "send" or "busy" or "thinking" or "answer" or "paint" or "idle" or "hidden" or "visible" or "frame-gap" or "response-node"
+                   || (label!=null && Regex.IsMatch(label,@"^text \d+$")))
                     timing.Note("ui "+label);
                 return;
             }
@@ -237,7 +216,6 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
 #endif
                 if(!f.TryGetProperty("parentId",out _)){
                     frame=f.GetProperty("id").GetString();
-                    if(QuietGemini)_=ListenForInput(frame!,Interlocked.Increment(ref documentId));
                     string url=f.GetProperty("url").GetString()!;
                     if(navigating && !Allowed(url) && url!="about:blank" && !url.StartsWith("chrome-error:"))await Navigate(Home);
                 }
@@ -331,7 +309,7 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
                 note('send')
                 const begin=performance.now()
                 const prior=new WeakSet(document.querySelectorAll('model-response'))
-                let last=begin, busy=false, answer=false, node=false
+                let last=begin, busy=false, thinking=false, answer=false, node=false, chars=0
                 function tick(){
                   const now=performance.now()
                   if(now-last>500)note('frame-gap')
@@ -341,12 +319,20 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
                   const latest=Array.from(document.querySelectorAll('model-response')).at(-1)
                   const reply=prior.has(latest)?null:latest
                   if(reply && !node){ node=true; note('response-node') }
-                  if(reply && !answer && Array.from(reply.querySelectorAll('message-content,.markdown,.model-response-text')).some(e=>e.getClientRects().length && e.textContent.trim().length)){
+                  if(reply && !thinking && reply.querySelector('model-thoughts,[data-test-id*="thought" i],[class*="thought" i]')){
+                    thinking=true; note('thinking')
+                  }
+                  const len=reply?Array.from(reply.querySelectorAll('message-content,.markdown,.model-response-text')).reduce((n,e)=>n+(e.getClientRects().length?e.textContent.trim().length:0),0):0
+                  if(len>0 && !answer){
                     answer=true
                     note('answer')
                     requestAnimationFrame(()=>note('paint'))
                   }
-                  if((busy && !stop && now-begin>500) || now-begin>180000 || (answer && !busy)){
+                  if(len>chars && (chars===0 || len-chars>=120)){
+                    chars=len
+                    note('text '+len)
+                  }
+                  if((busy && !stop && now-begin>500) || now-begin>300000 || (answer && !busy)){
                     active=false;note('idle');return
                   }
                   setTimeout(()=>requestAnimationFrame(tick),75)
@@ -375,7 +361,7 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
         lock(launch){
             string pipes=send.GetClientHandleAsString()+","+receive.GetClientHandleAsString();
             string options=fixtureFlags+"--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding "+
-                "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling "+
+                "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess "+
                 "--disable-extensions --disable-session-crashed-bubble --window-size=1000,800 --app=about:blank";
             Process=Native.Spawn($"{Flags} --remote-debugging-pipe --remote-debugging-io-pipes={pipes} "+options,
                 exe:Browser,inherit:true);
@@ -402,29 +388,8 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
         const string worldName=SetupWorld;
         var tree=Send("Page.getFrameTree",page:true);
         var setup=new List<Task>{tree};
-        if(QuietGemini){
-            await Send("Page.addScriptToEvaluateOnNewDocument",new{worldName,source="""
-                if (window===top) {
-                  const queue=new Set()
-                  let wake
-                  const signal=name=>{
-                    if(!wake){queue.add(name);return}
-                    const resolve=wake
-                    wake=null
-                    resolve(name)
-                  }
-                  globalThis.spartanFocus=()=>signal('focus')
-                  globalThis.spartanSignIn=()=>signal('login')
-                  globalThis.spartanNext=()=>new Promise(resolve=>{
-                    wake=resolve
-                    for(const name of queue){queue.delete(name);signal(name);break}
-                  })
-                }
-                """},true);
-        }else{
-            await Send("Runtime.enable",page:true);
-            setup.Add(Send("Runtime.addBinding",new{name="spartanFocus",executionContextName=worldName},true));
-        }
+        await Send("Runtime.enable",page:true);
+        setup.Add(Send("Runtime.addBinding",new{name="spartanFocus",executionContextName=worldName},true));
         if(timing!=null){
             timing.Note(activeSession!=null?"start pane focus":"start pane setup");
             setup.Add(StartTiming());
@@ -441,7 +406,7 @@ internal sealed class ChromePane(bool gpt, string root, Session? activeSession =
             }, true)
             """},true));
         if(SignInRequested!=null){
-            if(!QuietGemini)setup.Add(Send("Runtime.addBinding",new{name="spartanSignIn",executionContextName=worldName},true));
+            setup.Add(Send("Runtime.addBinding",new{name="spartanSignIn",executionContextName=worldName},true));
             setup.Add(Send("Page.addScriptToEvaluateOnNewDocument",new{worldName,
                 source=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"web","signin.js"))},true));
         }
