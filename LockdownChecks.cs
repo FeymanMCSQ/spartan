@@ -7,22 +7,29 @@ namespace Spartan;
 // Real study processes on a new desktop. Never activate it or register startup.
 internal static class LockdownChecks
 {
-    static string Report=>Path.Combine(AppContext.BaseDirectory,"lockdown.txt");
+    static string Report=Path.Combine(AppContext.BaseDirectory,"lockdown.txt");
     static int failures;
     static void Record(bool passed,string label){
         File.AppendAllText(Report,(passed?"PASS ":"FAIL ")+label+Environment.NewLine);
         if(!passed)failures++;
     }
-    public static int Run(){
-        File.WriteAllText(Report,"Hidden-desktop enforcement checks\n");
+    public static int Run(bool exitOnly=false){
+        if(exitOnly)Report=Path.Combine(AppContext.BaseDirectory,"test-exit.txt");
+        File.WriteAllText(Report,exitOnly?"Hidden-desktop test exits\n":"Hidden-desktop enforcement checks\n");
         Environment.SetEnvironmentVariable("SPARTAN_CHECK_ID",Guid.NewGuid().ToString());
         string root=Checks.IsolatedRoot!;
         Directory.CreateDirectory(root);
         try{
-            CheckRules(root);
             File.WriteAllText(Path.Combine(root,"layout.json"),JsonSerializer.Serialize(new LayoutState(3,2)));
-            Exercise(root,true);
-            Exercise(root,false);
+            if(!exitOnly){
+                CheckRules(root);
+                Exercise(root,true);
+                Exercise(root,false);
+            }
+#if SPARTAN_TEST_EXIT
+            Exercise(root,false,5);
+            Exercise(root,false,50);
+#endif
         }catch(Exception e){Record(false,e.ToString());}
         finally{
             for(int i=0;i<45;i++){
@@ -57,11 +64,22 @@ internal static class LockdownChecks
             Record(ResumeTask.Valid(xml,session),"Windows Task Scheduler parsed time-limited sign-in definition (no registration)");
         }catch(Exception e){Record(false,"Logon task definition "+e.Message);}
     }
-    static void Exercise(string root,bool recovery){
+#if SPARTAN_TEST_EXIT
+    [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string? className,string? title);
+    static IntPtr ExitButton(IntPtr shell){
+        for(IntPtr panel=FindWindowEx(shell,0,null,null);panel!=0;panel=FindWindowEx(shell,panel,null,null)){
+            var button=FindWindowEx(panel,0,null,"Exit test");
+            if(button!=0 && Native.IsWindowVisible(button) && FindWindowEx(panel,0,null,"Emergency")!=0)return button;
+        }
+        return 0;
+    }
+#endif
+    static void Exercise(string root,bool recovery,int? exitTestMinutes=null){
         string marker=Path.Combine(root,"ready.txt"), file=Path.Combine(root,"session.json");
         File.WriteAllText(marker,"");
         var now=DateTimeOffset.UtcNow;
-        var s=new Session(Guid.NewGuid(),now,now.AddSeconds(180));
+        var s=new Session(Guid.NewGuid(),now,now.AddMinutes(exitTestMinutes??3));
         File.WriteAllText(file,JsonSerializer.Serialize(s));
         string name="Spartan-"+s.Id.ToString("N");
         using var stop=s.Signal("stop");
@@ -87,6 +105,23 @@ internal static class LockdownChecks
             int pid=Ids()[0];
             var window=Window(pid);
             if(window==0)throw new IOException("Study window missing");
+#if SPARTAN_TEST_EXIT
+            if(exitTestMinutes is int minutes){
+                var button=ExitButton(window);
+                Record(button!=0,$"{minutes} min: visible Exit test alongside Emergency");
+                if(button==0)return;
+                var elapsed=Stopwatch.StartNew();
+                bool ended=!stop.WaitOne(0) && Native.PostMessage(button,0x00F5,0,0) && stop.WaitOne(3000); // BM_CLICK
+                Record(ended,$"{minutes} min: one click signaled stop in {elapsed.ElapsedMilliseconds} ms");
+                if(!ended)return;
+                var finished=guard.WaitForExit(10000);
+                Record(finished && guard.ExitCode==0,$"{minutes} min: supervisor exit "+(finished?guard.ExitCode.ToString():"timeout"));
+                Record(!File.Exists(file),$"{minutes} min: cleared session file");
+                Record(Ids().Length==1 && SpinWait.SpinUntil(()=>Session.Exited(pid),2000),
+                    $"{minutes} min: study window exited without relaunch");
+                return;
+            }
+#endif
             if(recovery){
                 using var request=Native.Spawn("--recover",name);
                 Thread.Sleep(1600);

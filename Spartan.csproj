@@ -9,6 +9,8 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <RuntimeFrameworkVersion>9.0.23</RuntimeFrameworkVersion>
+    <SpartanTestExit Condition="'$(SpartanTestExit)' == '' and '$(Configuration)' == 'Debug'">true</SpartanTestExit>
+    <DefineConstants Condition="'$(SpartanTestExit)' == 'true'">$(DefineConstants);SPARTAN_TEST_EXIT</DefineConstants>
     <DefaultItemExcludes>$(DefaultItemExcludes);out/**;node_modules/**;tests/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

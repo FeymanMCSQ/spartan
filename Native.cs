@@ -48,12 +48,20 @@ internal static class Native
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int metric);
     public static bool ShuttingDown=>GetSystemMetrics(0x2000)!=0;
     [DllImport("user32.dll")] public static extern IntPtr SetParent(IntPtr child,IntPtr parent);
+    [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW",SetLastError=true)]
+    public static extern IntPtr SetWindowLongPtr(IntPtr hwnd,int index,IntPtr value);
     [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr child);
     [DllImport("user32.dll",EntryPoint="GetWindowLongW")] public static extern int Style(IntPtr hwnd,int index);
     [DllImport("user32.dll",EntryPoint="SetWindowLongW")] public static extern int ChangeStyle(IntPtr hwnd,int index,int style);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,int flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int command);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent,IntPtr child);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd,int flags);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
     [DllImport("user32.dll")] public static extern IntPtr SetWindowsHookEx(int hook,Hook callback,IntPtr module,int tid);
     [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);

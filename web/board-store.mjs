@@ -14,7 +14,13 @@ const indexKey='board-index'
 const historyLimit=150
 
 export async function catalog(){
-  return await read('view',indexKey)??{current:first,boards:[{id:first,title:'Board 1',versions:[]}]}
+  const index=await read('view',indexKey)??{current:first,boards:[{id:first,title:'Board 1',versions:[]}]}
+  // An existing board is already a complete first page, including its history.
+  for(const board of index.boards){
+    board.pages??=[board.id]
+    board.page??=0
+  }
+  return index
 }
 export const saveCatalog=index=>put('view',indexKey,index)
 export const saveView=(id,view)=>put('view',viewKey(id),view)
@@ -64,14 +70,16 @@ export function rewrite(id,view,ink,history){
 
 export async function create(index,title,version){
   const id=crypto.randomUUID()
-  const next={current:id,boards:[{id,title,versions:[]},...index.boards]}
   const copy=version?await read('view',['version',version]):null
   if(version&&!copy)throw new Error('This version could not be opened.')
+  const snapshots=copy?.pages??(copy?[copy]:[])
+  const pages=[id,...snapshots.slice(1).map(()=>crypto.randomUUID())]
+  const next={current:id,boards:[{id,title,versions:[],pages,page:copy?.page??0},...index.boards]}
   await transaction(['ink','view'],s=>{
-    if(copy){
-      for(const stroke of copy.ink)s('ink').put(stroke,strokeKey(id,stroke.id))
-      s('view').put(copy.view,viewKey(id))
-    }
+    snapshots.forEach(({ink,view},i)=>{
+      for(const stroke of ink)s('ink').put(stroke,strokeKey(pages[i],stroke.id))
+      if(view)s('view').put(view,viewKey(pages[i]))
+    })
     s('view').put(next,indexKey)
   })
   return next
@@ -80,12 +88,28 @@ export async function create(index,title,version){
 export async function version(index,title,view,ink){
   const next=structuredClone(index)
   const id=crypto.randomUUID()
-  next.boards.find(b=>b.id===next.current).versions.unshift({id,title,time:Date.now()})
+  const board=next.boards.find(b=>b.id===next.current)
+  const pages=await Promise.all(board.pages.map(async(key,i)=>{
+    if(i===board.page)return {ink,view}
+    const [otherInk,otherView]=await Promise.all([all('ink',inkRange(key)),read('view',viewKey(key))])
+    return {ink:otherInk,view:otherView}
+  }))
+  board.versions.unshift({id,title,time:Date.now(),count:pages.length})
   await transaction(['view'],s=>{
-    s('view').put({view,ink},['version',id])
+    s('view').put({pages,page:board.page},['version',id])
     s('view').put(next,indexKey)
   })
   return next
+}
+
+export function removePage(next,id){
+  return transaction(['ink','view'],s=>{
+    s('ink').delete(inkRange(id))
+    s('view').delete(range('action',id))
+    s('view').delete(stateKey(id))
+    s('view').delete(viewKey(id))
+    s('view').put(next,indexKey)
+  })
 }
 
 export async function forgetVersion(index,id){

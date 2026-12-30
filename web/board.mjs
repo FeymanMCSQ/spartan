@@ -20,12 +20,19 @@ export async function start(){
       <button id="out" aria-label="Zoom out">−</button><button id="home" title="Return to origin">100%</button><button id="in" aria-label="Zoom in">+</button>
     </div>
     </nav><canvas id="board" aria-label="Drawing surface"></canvas>
+    <nav id="pages" aria-label="Whiteboard pages">
+      <button id="prev-page" aria-label="Previous page" title="Previous page (Page Up)">‹</button>
+      <select id="page" aria-label="Go to page"></select>
+      <button id="next-page" aria-label="Next page" title="Next page (Page Down)">›</button>
+      <button id="add-page" title="Append a blank page">+ Page</button>
+    </nav>
     <dialog id="manager" aria-labelledby="board-heading">
       <header><h1 id="board-heading">Boards</h1><button id="dismiss" aria-label="Close">×</button></header>
       <div id="board-list"></div>
       <form id="create-board"><input maxlength="60" aria-label="New board name" placeholder="New board name"><button>New board</button></form>
+      <div class="board-row"><div id="page-info"></div><button id="remove-page">Delete page</button></div>
       <h2>Saved versions</h2>
-      <small>Open a version as a new board. Your current work stays intact.</small>
+      <small>Save all pages together. Open a version as a new board to keep your current work intact.</small>
       <form id="save-version"><input maxlength="60" aria-label="Version name" placeholder="Version name (optional)"><button>Save version</button></form>
       <div id="versions"></div>
       <p id="manager-error" role="alert" hidden></p>
@@ -34,16 +41,19 @@ export async function start(){
   const canvas=$('#board'),ctx=canvas.getContext('2d'), paths=new Map()
   const manager=$('#manager')
   let index=await store.catalog(),strokes,view,history
-  const current=()=>index.boards.find(b=>b.id===index.current)
+  const current=(catalog=index)=>catalog.boards.find(b=>b.id===catalog.current)
+  const pageId=(catalog=index)=>current(catalog).pages[current(catalog).page]
   const pending=new Set()
   let failed=false,busy=false
   let tool='pen',active,space=false
   function status(){
-    $('#saved').textContent=failed?'Unsaved':pending.size?'Saving…':'Saved'
+    $('#saved').textContent=failed?'Unsaved':busy||pending.size?'Saving…':'Saved'
     $('#retry-save').hidden=!failed
     $('#retry-save').disabled=pending.size>0
     // Keep the visible edit until a complete rewrite can restore consistent history.
-    canvas.inert=failed
+    canvas.inert=busy||failed
+    $('#tools').inert=busy
+    $('#pages').inert=busy||failed
     for(const group of document.querySelectorAll('#tools .group:not(.identity)'))group.inert=failed
   }
   function track(write){
@@ -58,7 +68,7 @@ export async function start(){
     if(active || pending.size)return
     failed=false
     $('output').hidden=true
-    track(store.rewrite(index.current,view,strokes.values(),history))
+    track(store.rewrite(pageId(),view,strokes.values(),history))
   }
   function restore(data){
     strokes=new Map(data.ink.map(s=>[s.id,s]))
@@ -67,6 +77,11 @@ export async function start(){
     paths.clear()
     $('#width').value=String(view.width)
     $('#boards strong').textContent=current().title
+    const {pages,page}=current()
+    $('#page').replaceChildren(...pages.map((_,i)=>new Option(`Page ${i+1} of ${pages.length}`,String(i))))
+    $('#page').selectedIndex=page
+    $('#prev-page').disabled=page===0
+    $('#next-page').disabled=page===pages.length-1
     choose('pen')
     paint()
     status()
@@ -87,6 +102,7 @@ export async function start(){
   async function manage(fn){
     if(active||busy)return
     busy=true
+    status()
     manager.inert=true
     $('#manager-error').hidden=true
     try{
@@ -94,18 +110,47 @@ export async function start(){
       if(failed)throw new Error('Retry saving the current drawing before changing boards.')
       await fn()
     }catch(e){
-      $('#manager-error').textContent=e.message || 'Could not save board.'
-      $('#manager-error').hidden=false
-    }finally{manager.inert=false;busy=false}
+      const text=e.message || 'Could not save board.'
+      if(manager.open){
+        $('#manager-error').textContent=text
+        $('#manager-error').hidden=false
+      }else message(text)
+      $('#page').selectedIndex=current().page
+    }finally{manager.inert=false;busy=false;status()}
   }
-  async function openBoard(next){
-    const data=await store.load(next.current)
-    await store.saveCatalog(next)
+  async function openBoard(next,removed){
+    const data=await store.load(pageId(next))
+    if(removed)await store.removePage(next,removed)
+    else await store.saveCatalog(next)
     index=next
     restore(data)
     manager.close()
   }
+  function goTo(page,append=false){
+    $('#page').selectedIndex=current().page
+    if(active||busy||failed)return
+    manage(async()=>{
+      const next=structuredClone(index),board=current(next)
+      if(append)board.pages.push(crypto.randomUUID())
+      if(!board.pages[page]||page===board.page)return
+      board.page=page
+      await openBoard(next)
+    })
+  }
+  $('#prev-page').onclick=()=>goTo(current().page-1)
+  $('#next-page').onclick=()=>goTo(current().page+1)
+  $('#page').onchange=e=>goTo(e.target.selectedIndex)
+  $('#add-page').onclick=()=>goTo(current().pages.length,true)
+  $('#remove-page').onclick=()=>manage(async()=>{
+    const next=structuredClone(index),board=current(next)
+    if(board.pages.length<=1||!confirm(`Delete page ${board.page+1} and its undo history? Saved versions will stay intact.`))return
+    const [removed]=board.pages.splice(board.page,1)
+    board.page=Math.min(board.page,board.pages.length-1)
+    await openBoard(next,removed)
+  })
   function listBoards(){
+    $('#page-info').textContent=`Page ${current().page+1} of ${current().pages.length}`
+    $('#remove-page').disabled=current().pages.length===1
     $('#board-list').replaceChildren()
     for(const b of index.boards){
       const row=document.createElement('div')
@@ -144,7 +189,7 @@ export async function start(){
       row.innerHTML='<div><strong></strong><small></small></div><button>Open copy</button><button title="Remove saved version" aria-label="Remove saved version">×</button>'
       const [label,copy,remove]=row.children
       label.firstChild.textContent=v.title
-      label.lastChild.textContent=new Date(v.time).toLocaleString()
+      label.lastChild.textContent=new Date(v.time).toLocaleString()+(v.count>1?` · ${v.count} pages`:'')
       copy.onclick=()=>manage(async()=>{
         const title=available(v.title.slice(0,53)+' (copy)')
         await openBoard(await store.create(index,title,v.id))
@@ -224,7 +269,7 @@ export async function start(){
     $('#fit').disabled=!strokes.size
     $('#home').textContent=Number((view.z*100).toFixed(view.z<.01?1:0))+'%'
   }
-  restore(await store.load(index.current))
+  restore(await store.load(pageId()))
   $('main').inert=false
   new ResizeObserver(()=>{
     canvas.width=canvas.clientWidth*devicePixelRatio
@@ -237,12 +282,12 @@ export async function start(){
     const add=backward?action.remove:action.add,remove=backward?action.add:action.remove
     for(const s of remove){strokes.delete(s.id);paths.delete(s.id)}
     for(const s of add)strokes.set(s.id,s)
-    track(store.edit(index.current,history,action,direction))
+    track(store.edit(pageId(),history,action,direction))
     paint()
   }
   $('#undo').onclick=()=>apply(history.actions.find(a=>a.step===history.head),'undo')
   $('#redo').onclick=()=>apply(history.actions.find(a=>a.step===history.head+1),'redo')
-  function saveView(){track(store.saveView(index.current,view));paint()}
+  function saveView(){track(store.saveView(pageId(),view));paint()}
   $('#width').onchange=e=>{view.width=Number(e.target.value);saveView()}
   $('#grid').onclick=()=>{view.grid=!view.grid;saveView()}
   $('#fit').onclick=()=>{
@@ -281,7 +326,7 @@ export async function start(){
     }
   }
   canvas.onpointerdown=e=>{
-    if(active)return
+    if(active||busy||failed)return
     canvas.setPointerCapture(e.pointerId)
     active={pointer:e.pointerId,x:e.clientX,y:e.clientY,removed:[],
       mode:e.button===5||e.button===2?'erase':space||e.button===1||e.pointerType==='touch'?'pan':tool,
@@ -302,7 +347,12 @@ export async function start(){
     apply({add:mode==='pen'?[stroke]:[],remove:removed})
   }
   window.onkeydown=e=>{
-    if(failed || manager.open || e.target.tagName==='INPUT' || e.target.tagName==='SELECT')return
+    if(failed || busy || manager.open || e.target.tagName==='INPUT' || e.target.tagName==='SELECT')return
+    if(e.key==='PageUp'||e.key==='PageDown'){
+      e.preventDefault()
+      goTo(current().page+(e.key==='PageUp'?-1:1))
+      return
+    }
     if(e.code==='Space'){space=true;e.preventDefault()}
     if(e.ctrlKey && ['z','y'].includes(e.key.toLowerCase())){
       e.preventDefault()

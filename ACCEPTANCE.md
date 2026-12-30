@@ -1,13 +1,15 @@
 # Spartan Windows MVP acceptance report
 
+**Test builds fail the early-exit restriction by design.** Debug builds and packages created with `-TestExit` include a one-click exit. Passing the button checks confirms test functionality only. The standard Release package omits this control.
+
 **Lockdown is not certified.** The earlier build failed independent-browser, repeated-termination and recovery-command checks. See [LOCKDOWN.md](LOCKDOWN.md) for each failure, retests and the threat model. A passing hidden-desktop test covers only the specific behavior observed.
 
 The source archive includes browser and native tests. Two browser tests use local pages to check setup sign-in clicks, scripted clicks and external links. The native sign-in check opened and closed a separate regular Chrome window for each service and verified that its Spartan pane reopened with the same profile path. No credentials were entered. Native checks use a separate Win32 desktop without making it the active input desktop. Tests did not register startup, send prompts or reboot the host.
 
 | Gate | Result | Evidence and remaining work |
 | --- | --- | --- |
-| G1 ChatGPT | UNVERIFIED | The live site rendered controls in a hosted Chrome window. Sign-in, sending a message, history, upload and session reuse still require a user account. |
-| G2 Gemini | UNVERIFIED | The live site rendered controls in its own hosted Chrome window. The same account checks remain. |
+| G1 ChatGPT | PARTIAL | The Start focus check previously rejected a visible editor. On a hidden desktop the revised 50-minute setup reached confirmation with an unrecognized editor in single and split view. Cancel kept the same ChatGPT pane without opening a sign-in window. A separate verification test opened regular Chrome on request. Signed-in messaging, uploads and session reuse in focus still need testing. |
+| G2 Gemini | PARTIAL | The internal `/_/bscframe` now loads in setup and focus. In a separate user-authorized signed-in setup test, the same profile retained its history across restart. A short Neon High prompt was still pending at 70 seconds and answered by 121 seconds. In regular Chrome the same prompt produced a Gemini error by 50 seconds. The cause of the delay remains undetermined. Signed-in focus generation and uploads are unverified. |
 | G3 PDFs | PASS | Imported a two-page PDF, assigned a collection, rendered a page, found text on page two, reopened at the saved page and removed the library copy. Native WebView2 also loaded the library. |
 | G4 Whiteboard | PASS | Browser tests covered drawing, erasing, legacy ink, named boards, saved settings, undo and redo across reloads, opening a saved version as a copy, fitting off-screen ink, toolbar layout at split widths and retry after a simulated write failure. Synthetic pen events verified pressure and pen-button erasing. Physical pen feel remains unchecked. |
 | G5 Workspaces | PASS | Native checks loaded all four panes, showed both local panes at once, resized the split layout and returned to a single selected pane. Mouse dragging the divider needs a visual check. |
@@ -31,6 +33,14 @@ Use a disposable Windows 11 x64 VM with a snapshot and access to its console. Ru
 5. **Portable removal.** Extract to a fresh folder. Run, import a sample file, draw with a physical pen, drag the splitter and relaunch. Finish focus or recover. Remove the extracted and test data folders. Confirm no startup value, tasks, services, policies or browser extensions remain and the sample original is unchanged.
 
 ## Test record
+
+**Typing and paste.** The original hosted editors accepted a click in the document while Windows keyboard focus stayed outside the browser. The isolated test now checks native key delivery in a textarea and an editable div, including switching back. Local browser fixtures verify that the page restrictions allow ordinary text input and a simulated PNG paste. The native crop test decodes a PNG from the in-memory clipboard data object. A physical Ctrl+V and acceptance by a signed-in provider still need a live check.
+
+**Screenshots and whiteboard pages.** Tests exercised the built-in snipping tool on a synthetic image using a reverse drag and verified crop bounds, pixel colors, PNG decoding and attachment eligibility. Physical shortcut delivery, screen capture on an active focus desktop and pasting into a signed-in chat require a live check. Browser tests cover multiple pages, independent undo history and zoom, reopening the last page, page deletion and restoring a whole-board version as a copy.
+
+**Test exit — partial pass.** On isolated Windows desktops, the 5-minute and 50-minute buttons both signaled stop within milliseconds. The session file was cleared and the study window exited without restarting. Supervisor shutdown intermittently failed with Windows exception 0xC0000005. The same exception appeared in earlier runs before the button was added. The cause remains open. These checks do not switch the input desktop or register a sign-in task.
+
+The setup-to-focus test initially failed for both AI panes. Chrome reported hidden documents after Windows restored the embedded windows. After the fix, the five-minute build loaded ChatGPT beside the PDF library on the hidden study desktop. It then loaded Gemini beside ChatGPT and returned to Gemini after switching to PDFs. Both sites reported visible documents, rendered controls and ran animation frame callbacks. The separate browser test still minimized an independent Chrome window. These tests used disposable profiles and did not switch the input desktop or test signed-in chats.
 
 The ChatGPT control observed in the browser used an accessible name of “Temporary chat” and an SVG use reference containing `icon-incognito`. Gemini used “Turn on temporary chat”, a `temp-chat-button` wrapper and the `gemini_chat_temp` icon. The controls were inspected without activating temporary mode. The test suite exercises matching DOM fixtures. Google also [documents the Gemini control beside New chat](https://support.google.com/gemini/answer/13275745?hl=en-GB).
 

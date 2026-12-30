@@ -166,6 +166,9 @@ internal record Session(Guid Id, DateTimeOffset Start, DateTimeOffset End)
             }
             shell?.WaitForExit(5000);
             if(job!=0)Native.CloseHandle(job);
+            // Windows has already been restored. Give the recovery process
+            // time to release its desktop and signal handles before teardown.
+            rescuer?.WaitForExit(1500);
             shell?.Dispose();rescuer?.Dispose();
             if(study!=0)Native.CloseDesktop(study);
             if(original!=0)Native.CloseDesktop(original);

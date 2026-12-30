@@ -24,6 +24,21 @@ h1{font-size:22px;font-weight:500;margin:0 0 24px}
 canvas{display:block}
 #board{flex:1;min-height:0;width:100%;touch-action:none;cursor:crosshair}
 #board.pan{cursor:grab}
+#pages{justify-content:center;flex:none;border-top:1px solid #303030;border-bottom:0;padding:6px;gap:5px}
+#pages button,#pages select{height:30px;padding:0 9px;white-space:nowrap}
+#pages select{font-variant-numeric:tabular-nums;background:transparent;border-color:transparent;max-width:45vw}
+#pages select:hover{border-color:#444}
+#pages #prev-page,#pages #next-page{font-size:22px;line-height:1;width:32px;padding:0}
+#pages #add-page{margin-left:6px;background:#eee;color:#161616;font-weight:500}
+#pages #add-page:hover{background:#fff}
+#remove-page:not(:disabled){color:#ffaaaa}
+#page-info{color:#bbb}
+@media(max-width:300px){
+  #pages{gap:3px;padding:4px;font-size:12px}
+  #pages button,#pages select{padding:0 3px}
+  #pages #add-page{margin-left:0}
+  #pages #prev-page,#pages #next-page{width:25px}
+}
 #tools{gap:6px 12px}
 #tools .group,#manager header,#manager form,.board-row{display:flex;align-items:center;gap:6px;min-width:0}
 #tools .group{flex-shrink:0}

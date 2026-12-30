@@ -1,5 +1,7 @@
 # Lockdown and escape tests
 
+**Testing exception** — Builds showing **Exit test** allow immediate release by design. They fail lockdown acceptance for intentional early exit. Use the standard Release package without `-TestExit` for enforcement testing.
+
 **Verdict — the current build has meaningful Windows restrictions, with no claim of SEB equivalence.** The original build failed three escape tests. The revised build requires a disposable Windows 11 VM for end-to-end acceptance. Do not rely on it for an examination or for restricting another person.
 
 ## Threat model
@@ -10,6 +12,7 @@ The user retains Windows security and recovery access. Deliberately terminating 
 
 ## Enforcement
 
+- On the study desktop, **Win+Shift+S** and **Print Screen** in Spartan open a local region selector. **Win+S** remains blocked. Selection copies visible workspace pixels to the Windows clipboard. Holding **Ctrl** on release also saves a PNG in Downloads under Spartan. The study desktop is intended for voluntary focus, not confidentiality.
 - Windows creates a separate interactive desktop for the study shell and recovery process. Explorer and existing applications continue on the original desktop. Only a verified study desktop can start the focused UI. The supervisor checks for a return to Default after unlock and requests the study desktop again while the deadline is valid. It does not try to take input from a secure desktop.
 - The supervisor places each study process in its own [Windows Job Object](https://learn.microsoft.com/windows/win32/procthread/job-objects) before admitting the UI. Closing a job on replacement cleans up that shell's descendants. It does not include existing browser sessions, the supervisor, the responder or other applications. Restart attempts are rate limited. Repeated termination of a ready UI no longer exhausts a fixed retry budget.
 - On the private desktop only, the responder checks for independent top-level windows of recognized browsers roughly every 100 ms and requests minimization. It does not kill those browsers. A window can flash before minimization. This does not block execution, unrecognized browsers, renamed executables or every other program. The embedded study windows are children of Spartan. The recognized names are listed in StudyDesktop.cs.

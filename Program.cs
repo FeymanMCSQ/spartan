@@ -15,7 +15,12 @@ internal static class Program
 #if DEBUG
             if(action=="--check")return Checks.Run();
             if(action=="--check-signin")return Checks.Run(true);
+            if(action=="--check-input")return Checks.Run(inputOnly:true);
+            if(action=="--check-focus-sites")return Checks.FocusSites();
             if(action=="--check-lockdown")return LockdownChecks.Run();
+#if SPARTAN_TEST_EXIT
+            if(action=="--check-test-exit")return LockdownChecks.Run(exitOnly:true);
+#endif
             if(action=="--exercise"){ApplicationConfiguration.Initialize();return Checks.Exercise(args[1],args[2],args.ElementAtOrDefault(3)=="signin");}
 #endif
             var session=Session.Current();
@@ -53,15 +58,22 @@ internal static class Program
                 return 0;
             }
             using var single=new Mutex(true,@"Local\"+Path.GetFileName(Session.Root)+"-Shell",out bool first);
-            if(!first)return 0;
+            if(!first){
+                if(action=="--chatgpt-setup")MessageBox.Show("Spartan is already open. Use Verify or Sign in on the ChatGPT tab, or close Spartan before running ChatGPT setup.","Spartan");
+                return 0;
+            }
             ApplicationConfiguration.Initialize();
             Application.ThreadException+=(_,e)=>Log(e.Exception);
-            using var shell=new Shell(session);
+            using var shell=new Shell(session,chatSetup:action=="--chatgpt-setup");
+#if DEBUG
+            if(session!=null && Checks.IsolatedRoot!=null && File.Exists(Path.Combine(Session.Root,"sites.test")))
+                Checks.Probe(shell,session);
+#endif
             Application.Run(shell);
             return 0;
         }catch(Exception e){
             Log(e);
-            if(action==null)MessageBox.Show(e.Message,"Spartan");
+            if(action is null or "--chatgpt-setup")MessageBox.Show(e.Message,"Spartan");
             return 1;
         }
     }

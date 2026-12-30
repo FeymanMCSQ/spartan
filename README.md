@@ -11,18 +11,52 @@ A portable x64 study workspace. The release uses a fixed 50-minute session. See 
 3. Before focus, select **ChatGPT** and click **Sign in** beside **Split** on the top toolbar. The site's usual sign-in buttons also request a separate Chrome window. Choose **Continue with Google** in that window and complete sign-in yourself. Once you see your account, close all windows for that Spartan profile. The pane reloads automatically. Repeat for **Gemini**. If the site button does not respond, use the toolbar button. Check your account and history in both panes before starting focus. Debug and release have separate profiles.
 4. The two sites have their own persistent Chrome profiles. They use the normal websites and the plans of the accounts you select. Spartan does not read your usual Chrome profile, copy cookies or use paid AI APIs. Sign-in windows are unrestricted during setup. If a provider refuses sign-in, stop there. A provider challenge or organization policy may prevent use.
 
+### Desktop and Start menu shortcuts
+
+Run `.\Install-SpartanShortcuts.ps1` in PowerShell from the extracted package or a published source checkout. Press the Windows key and type **Spartan**, or double-click **Spartan** on your desktop. This opens the 50-minute app. The timer waits for **Start focus** and confirmation.
+
+From the source checkout, add `-IncludeTest` to also create **Spartan Test - 5 minutes** in Start. It uses the existing Debug launcher and separate test profile. Rebuilding in place keeps the shortcuts working. If you move the folder, delete the old shortcuts and run the script again.
+
+### If Gemini keeps spinning
+
+After about 45 seconds without a change in reply text while Gemini shows its Stop control, Spartan offers **Keep waiting**. **Copy prompt** copies the visible prompt text only when clicked. Images and attachments are excluded. When the chat has its own URL and the composer appears empty, **Reload chat…** asks you to confirm before reloading that same page. Save anything important first. Gemini may not have saved your latest message or partial reply. The warning disappears when text resumes. It depends on Gemini's current web controls and may miss changes to their layout.
+
+Normal Gemini sessions use a private, event-driven input channel for focus and setup sign-in. Chrome's full runtime event feed and network tracing remain off for Gemini unless you launch with `--network-timing`. The existing navigation and popup restrictions still apply.
+
+Save any draft and use the square Stop button. Reopen the conversation from history and check for an answer before retrying. During setup, **Gemini → Sign in** opens the same Spartan profile in a regular Chrome window for comparison. Close that window to return. Spartan never resends a prompt automatically.
+
+For an optional network timing check, close Spartan and launch `.\out\Spartan\Spartan.exe --network-timing` from the project folder. Reproduce the delay in setup, then close the app. Check `chat-timing.log` or `gemini-timing.log` under `%LOCALAPPDATA%\Spartan`. The log includes UTC time, local request numbers, request categories, HTTP status, protocol, timing and a voice availability check that leaves the microphone off. It omits URLs, headers, tokens and bodies. Launch normally to leave tracing off.
+
+For Gemini, use a fresh chat and click Send. Compare `ui send` with the next `session POST XHR` and the bursts of `session GET XHR` data on a connection that may predate the click. An HTTP 200 for the POST alone doesn't tell you when the answer arrived. The observer samples for a new response with visible text (`ui answer`) and the next animation frame (`ui paint`). These are approximate. A chunk may carry housekeeping traffic, and a canceled GET after the answer can be normal. Check `ui hidden` and `ui frame-gap` for backgrounding or scheduling gaps over 500 ms. The trace can miss other processes or changes to Gemini's controls. Each pane stops logging after 4,000 entries.
+
+### If ChatGPT keeps asking for human verification
+
+For the five-minute build, close Spartan and run `ChatGPT setup - 5 minutes.cmd`. For the 50-minute build, run `.\out\Spartan\Spartan.exe --chatgpt-setup` from the project folder. This opens regular Chrome first with the matching Spartan profile. It does not start the timer. Choose **Show Chrome** to restore a minimized sign-in window. If the process exits before a window appears, choose **Retry Chrome**.
+
+Before focus, choose **Verify in Chrome** on the stalled pane, or select ChatGPT and click **Verify** or **Sign in** on the toolbar. Complete verification yourself in the regular Chrome window. Wait for the message box, then close that window. Spartan reuses its dedicated profile and reloads the pane. It never solves a challenge or imports your usual Chrome cookies.
+
+Close any Spartan sign-in windows and let the workspaces finish opening. **Start focus** goes to the timer confirmation even if Spartan cannot identify ChatGPT’s message box. If the confirmation mentions verification and you need ChatGPT, choose **Cancel** and use **Verify** before starting. Regular Chrome is available only during setup. If verification keeps looping in regular Chrome, see [OpenAI's sign-in troubleshooting guide](https://help.openai.com/en/articles/7426629-why-cant-i-log-in-to-chatgpt).
+
 ## Study
 
 - **PDFs** opens the local library. Import one or more documents. Type a collection name beside a title, leave the field to save and select a collection to filter. Click a title to open. Use the page number, arrows, zoom and Fit. Press Ctrl+F in the reader, enter a phrase and press Enter. Use ↑ and ↓ for matches. Remove deletes only the imported copy.
 - **Split** opens two workspaces side by side. Drag the divider to resize them. To replace one side, click its workspace button on the toolbar, then click the workspace you want there. **Single** keeps the selected pane.
+- For speech, select **ChatGPT** or **Gemini** on the toolbar, then tap **Voice** once beside **Snip**. This focuses that pane and activates the site's voice control. Gemini may offer only microphone dictation. Use the site's controls to mute or stop. Audio goes to the selected service under your existing permissions. Spartan never grants access or records audio itself.
+- If **Voice** reports missing permission, use **Sign in** before focus to review Microphone in Chrome's site controls for that profile. The five-minute and 50-minute profiles are separate. Close the Chrome window and try again. If a site changes its controls or offers no voice feature, the toolbar may be unable to start it.
+- Click the ChatGPT or Gemini message box before typing or pressing **Ctrl+V**. Clicking the editor returns Windows keyboard focus to its Chrome pane, including after switching sides. Snips provide both PNG and bitmap clipboard formats. A provider can still require sign-in for image uploads.
+- **Snip** captures a rectangle within the visible workspace. Click it and drag across the problem, then paste with **Ctrl+V** in the chat box. During focus, **Win+Shift+S** and **Print Screen** also start Snip. Press **Esc** or right-click to cancel. The screenshot replaces your clipboard contents when you finish the selection.
+- For a file attachment, hold **Ctrl** when releasing the drag to also save a PNG in `%USERPROFILE%\Downloads\Spartan`. Choose **Downloads → Spartan** in the focus attachment picker. The files remain there after the session. Spartan never submits them automatically.
 - **Whiteboard** accepts a mouse or pressure-sensitive pen. Right-drag or choose Eraser to remove whole strokes. Use Pan, the middle button, touch or Space-drag to move. Scroll to zoom, click the percentage to return to the origin or choose **Fit** to see all your work. **Grid** toggles a dotted background.
-- Click the **board name** at the upper left to switch, rename or create boards. Your original drawing is **Board 1**. Spartan reopens your last board and saves each board’s pen width, grid, pan, zoom and up to 150 undo and redo steps. Use Ctrl+Z and Ctrl+Y. Wait for **Saved** before closing. If **Unsaved** appears, free up storage and use **Retry** while the pane is still open.
-- Choose **Save version** in the board name menu to keep a snapshot. **Open copy** restores it as a separate editable board. Versions share local storage with the board and are removed if you delete Spartan’s data. The five-minute and production builds store their boards separately.
+- Click **+ Page** below the canvas to append a fresh page. Use the arrows, page menu or **Page Up** and **Page Down** to switch. Existing drawings open as page 1 on each board. **Fit** frames all the work on the current page before a snip.
+- Click the **board name** at the upper left to switch, rename or create boards, or delete the current page. Each board remembers the last page you used. Every page saves its own ink, pen width, grid, pan, zoom and up to 150 undo and redo steps. Use Ctrl+Z and Ctrl+Y. Wait for **Saved** before closing. If **Unsaved** appears, free up storage and use **Retry** while the pane is still open.
+- Choose **Save version** in the board name menu to keep a snapshot of all pages. **Open copy** restores it as a separate editable board. Versions share local storage with the board and are removed if you delete Spartan’s data. The five-minute and production builds store their boards separately.
 - Save drafts before starting. **Start focus** asks for confirmation, closes setup and reopens the chosen layout on a separate Windows desktop. Pages reload and unsent text may be lost. Wait for the desktop to change. AI conversation URLs, the last PDF page and the drawing are saved locally. Use the provider's ordinary file attachment button for uploads. Files you choose to send go to the provider.
 - Import PDFs before focus. During focus the PDF library has no Windows file picker. AI file attachment uses a local document selector for common document, image and media types under Documents, Desktop and Downloads. It skips shortcuts, reparse points, hidden and system files. Cloud placeholders and some custom site upload flows may be unavailable.
 - The UTC deadline includes sleep and restart time. Stay signed into the same Windows account, keep the executable in place and allow session resume. At expiry, Spartan requests a return to the original Windows desktop and closes the study window. Actual reboot and input restoration still require VM validation.
 
 ## Emergency recovery
+
+**Testing only** — If the start prompt mentions **Exit test**, click the red **Exit test** button beside **Split** or **Single** to end focus immediately. Save your work first. This triggers normal session cleanup without a delay or code. The separate **Emergency** button still opens the recovery prompt.
 
 1. Choose **Emergency**. Wait **20 seconds** for a new six-digit code, type the displayed number and select **Return to Windows**. To keep studying, close the prompt.
 2. If the toolbar is unresponsive, hold **Ctrl + Alt + Shift + F12** together for three seconds. This requests the same prompt in an independent process. Use the Fn key if needed.
@@ -57,9 +91,17 @@ $check = Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidde
 $check.WaitForExit()
 $check.ExitCode
 Get-Content .\bin\Debug\net9.0-windows\win-x64\checks.txt
+$inputTest = Start-Process -FilePath $exe -ArgumentList '--check-input' -WindowStyle Hidden -PassThru
+$inputTest.WaitForExit()
+$inputTest.ExitCode
+Get-Content .\bin\Debug\net9.0-windows\win-x64\checks.txt
 $login = Start-Process -FilePath $exe -ArgumentList '--check-signin' -WindowStyle Hidden -PassThru
 $login.WaitForExit()
 $login.ExitCode
+Get-Content .\bin\Debug\net9.0-windows\win-x64\checks.txt
+$sites = Start-Process -FilePath $exe -ArgumentList '--check-focus-sites' -WindowStyle Hidden -PassThru
+$sites.WaitForExit()
+$sites.ExitCode
 Get-Content .\bin\Debug\net9.0-windows\win-x64\checks.txt
 $guard = Start-Process -FilePath $exe -ArgumentList '--check-lockdown' -WindowStyle Hidden -PassThru
 $guard.WaitForExit()
@@ -70,7 +112,13 @@ Get-Content .\bin\Debug\net9.0-windows\win-x64\lockdown.txt
 
 The native checks contact the two real sites with disposable Chrome profiles. No credentials or messages are supplied. They run on a hidden Win32 desktop with input switching and startup registration excluded. The Node suite uses headless Chrome and local fixtures. The packaging script publishes the self-contained build and writes the portable and source ZIPs under `out`.
 
-For an actual short focus test **only in a disposable VM**, set `$env:SPARTAN_SECONDS='60'`, launch the Debug executable with no arguments and confirm Start focus. Supported debug durations are 5 to 3000 seconds. Release ignores the variable. See the acceptance report for the remaining scenarios.
+The `--check-input` check clicks two blank test editors on a hidden desktop and checks Windows focus and character entry. It leaves the clipboard untouched. The `--check-focus-sites` check opens both sites in setup and reuses those disposable profiles under the focus supervisor. It reports host startup and page timing separately and checks visibility, controls and animation frames while switching between the AI and PDF panes.
+
+For a five-minute focus test **in a disposable VM**, run `Test Spartan - 5 minutes.cmd` and verify **05:00** before choosing **Start focus**. The launcher compares the timestamps of `Spartan.dll` in the local Debug build and `out\Spartan-Test` and opens the newer build. Pass `--show-build` to print the chosen path without opening Spartan. Refresh both copies with `dotnet publish Spartan.csproj -c Debug --no-restore -o out\Spartan-Test` after closing Spartan. The release executable uses 50 minutes.
+
+Debug builds include **Exit test** by default. For a 50-minute test with the same button, use `.\package.ps1 -TestExit` and launch `out\Spartan\Spartan.exe`. This also replaces the portable ZIP with a test build. Run `.\package.ps1` without the switch to rebuild both the 50-minute app and ZIP without the button. To omit it in Debug too, publish with `-p:SpartanTestExit=false`.
+
+Run the Debug executable with `--check-test-exit` to exercise just the two test durations on hidden desktops. Read `test-exit.txt` beside the executable for separate results on button response, supervisor shutdown, session cleanup and relaunch.
 
 ## Implementation choices
 
