@@ -4,7 +4,7 @@ namespace Spartan;
 
 // Optional setup diagnostics. Only retain fixed categories, elapsed times and
 // HTTP status. Never request a body, serialize a CDP packet or write URLs.
-internal sealed class NetworkTiming(bool gpt)
+internal sealed class NetworkTiming
 {
     sealed class Request(string category,double start){
         public readonly string Category=category;
@@ -12,7 +12,7 @@ internal sealed class NetworkTiming(bool gpt)
         public bool Received;
     }
     readonly Dictionary<string,Request> active=new();
-    readonly string file=Path.Combine(Session.Root,gpt?"chat-timing.log":"gemini-timing.log");
+    readonly string file=Path.Combine(Session.Root,"chat-timing.log");
     int lines,sequence;
     public void Note(string text){
         if(Interlocked.Increment(ref lines)>4000)return;
@@ -23,16 +23,6 @@ internal sealed class NetworkTiming(bool gpt)
         string path=url.AbsolutePath;
         bool post=request.GetProperty("method").GetString()=="POST";
         if(url.Scheme!="https")return null;
-        if(url.Host.EndsWith(".google.com") && path.Contains("processSession",StringComparison.OrdinalIgnoreCase))return "session";
-        if(url.Host.StartsWith("geminiweb-pa."))return "gemini-api";
-        if(url.Host=="ogs.google.com")return "google-widget";
-        if(url.Host=="gemini.google.com" && path=="/_/bscframe")return "internal-frame";
-        if(path.Contains("StreamGenerate",StringComparison.OrdinalIgnoreCase))return "generation";
-        if(url.Host=="gemini.google.com"){
-            if(path.EndsWith("/batchexecute"))return "batch";
-            if(path.Contains("BardChatUi"))return "chat-rpc";
-            if(post)return "google-post";
-        }
         if(url.Host=="chatgpt.com"){
             if(path.Contains("/conversation/prepare"))return "prepare";
             if(path.EndsWith("/conversation") && post)return "generation";
@@ -41,11 +31,7 @@ internal sealed class NetworkTiming(bool gpt)
             if(post)return "chatgpt-post";
         }
         if(path.Contains("/deployments/dil/") && url.Host.EndsWith(".openai.com"))return "renderer";
-        if(url.Host=="waa-pa.googleapis.com")return "google-check";
-        if(url.Host.EndsWith(".googleapis.com"))return "google-api";
-        if(url.Host.EndsWith(".google.com"))return "google";
         if(post)return "other-post";
-        if(url.Host.EndsWith(".gstatic.com"))return "static";
         return null;
     }
     public void Observe(string method,JsonElement args){
@@ -60,7 +46,6 @@ internal sealed class NetworkTiming(bool gpt)
             var raw=args.GetProperty("request");
             var category=Category(raw);
             var kind=args.TryGetProperty("type",out var t)?t.GetString():"";
-            if(!gpt && kind is "Image" or "Font" or "Stylesheet" or "Script")return;
             if(category==null && args.TryGetProperty("type",out var type) &&
                 type.GetString() is "XHR" or "Fetch" or "EventSource")category="other-request";
             if(category==null || active.Count>=1024)return;
@@ -78,13 +63,12 @@ internal sealed class NetworkTiming(bool gpt)
                 var response=args.GetProperty("response");
                 var protocol=response.TryGetProperty("protocol",out var proto)?proto.GetString():"";
                 Note(prefix+"headers "+response.GetProperty("status").GetInt32()+" "+(protocol is "h2" or "h3" or "http/1.1"?protocol:"other"));
-                if((elapsed>1500 || request.Category.Contains(" session ")) && response.TryGetProperty("timing",out var tm)){
+                if(elapsed>1500 && response.TryGetProperty("timing",out var tm)){
                     Note(prefix+"send ended +"+tm.GetProperty("sendEnd").GetDouble()+"ms, headers began +"+tm.GetProperty("receiveHeadersStart").GetDouble()+"ms");
                 }
                 break;
             case "Network.dataReceived" when args.GetProperty("dataLength").GetInt32()>0:
-                if(!request.Received || request.Category.Contains(" session ") || request.Category.Contains(" generation ") ||
-                   (!gpt && (request.Category.EndsWith("XHR") || request.Category.EndsWith("Fetch"))))
+                if(!request.Received || request.Category.Contains(" generation "))
                     Note(prefix+(request.Received?"data":"first data"));
                 request.Received=true;break;
             case "Network.eventSourceMessageReceived":Note(prefix+"event");break;

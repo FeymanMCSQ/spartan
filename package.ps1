@@ -25,7 +25,7 @@ foreach ($zip in Get-ChildItem -Path 'out\Spartan-*.zip') {
     try {
         Write-Output "$($zip.Name) contains $($read.Entries.Count) entries."
         if ($zip.FullName -eq $archive) {
-            foreach ($item in 'Spartan.exe','Spartan.dll','WebView2Loader.dll','web/pdf/pdf.worker.min.mjs','web/ink/index.mjs','web/board.mjs','web/board-store.mjs','web/signin.js','web/chatgpt-state.js','web/guard.js','web/voice.js','web/gemini-recovery.js','README.md','ACCEPTANCE.md') {
+            foreach ($item in 'Spartan.exe','Spartan.dll','WebView2Loader.dll','web/pdf/pdf.worker.min.mjs','web/ink/index.mjs','web/board.mjs','web/board-store.mjs','web/signin.js','web/chatgpt-state.js','web/guard.js','web/voice.js','README.md','ACCEPTANCE.md') {
                 if (!$read.GetEntry("Spartan/$item")) {throw "Missing $item"}
             }
         }

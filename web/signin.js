@@ -1,8 +1,8 @@
-// Only installed in the isolated setup world. Ask the shell to open the
-// selected service's fixed home page. No URLs or page data cross this bridge.
+// Only installed in the isolated setup world. Ask the shell to open
+// ChatGPT's fixed home page. No URLs or page data cross this bridge.
 (() => {
-  if (window !== window.top || !['https://chatgpt.com','https://gemini.google.com'].includes(location.origin)) return
-  const action = /^(?:(?:log|sign)\s*in(?:\s+(?:to (?:chatgpt|gemini)|with google))?|continue with google|sign up with google)$/i
+  if (window !== window.top || location.origin !== 'https://chatgpt.com') return
+  const action = /^(?:(?:log|sign)\s*in(?:\s+(?:to chatgpt|with google))?|continue with google|sign up with google)$/i
   function loginControl(el) {
     if (el.matches('[data-testid="login-button"],[data-testid="login-with-google"],[data-test-id="sign-in-button"]')) return true
     if (!el.matches('a,button,[role="button"],[role="link"],input[type="submit"]')) return false

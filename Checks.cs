@@ -30,36 +30,20 @@ internal static class Checks
             Assert(Session.Read(file,item.End)==null && Session.Read(file,now.AddSeconds(-1))==null,"Expiry and clock rollback");
             Assert(!(item with{End=now.AddMinutes(51)}).Active(now),"Reject excessive duration");
             File.WriteAllText(file,"{");Assert(Session.Read(file,now)==null,"Invalid state fails open");
-            using var a=new ChromePane(true,root);
-            using var b=new ChromePane(false,root);
-            Assert(a.Allowed("https://chatgpt.com/c/123")&&b.Allowed("https://gemini.google.com/u/0/app/abc"),"Conversation URLs");
+            Assert(ChromePane.AllowedUrl("https://chatgpt.com/c/123"),"Conversation URLs");
             const string widget="https://chatgpt.com/cdn-cgi/challenge-platform/widget";
-            Assert(a.DocumentAllowed(widget,false) && !a.DocumentAllowed(widget,true) && !b.DocumentAllowed(widget,false)
-                && !a.DocumentAllowed("https://chatgpt.com/cdn-cgi/other",false)
-                && !a.DocumentAllowed("https://challenges.cloudflare.com/",true),"Verification documents limited to permitted frames");
-            const string helper="https://gemini.google.com/_/bscframe";
+            Assert(ChromePane.DocumentAllowedUrl(widget,false) && !ChromePane.DocumentAllowedUrl(widget,true)
+                && !ChromePane.DocumentAllowedUrl("https://chatgpt.com/cdn-cgi/other",false)
+                && !ChromePane.DocumentAllowedUrl("https://challenges.cloudflare.com/",true),"Verification documents limited to permitted frames");
             const string runner="https://cdn.platform.openai.com/deployments/dil/v1/runner.html";
-            Assert(a.DocumentAllowed(runner,false) && !a.DocumentAllowed(runner,true) &&
-                !b.DocumentAllowed(runner,false) &&
-                !a.DocumentAllowed(runner.Replace("cdn.platform.openai.com","evil.openai.com"),false) &&
-                !a.DocumentAllowed(runner.Replace("runner.html","other.html"),false) &&
-                !a.DocumentAllowed(runner.Replace("https:","http:"),false),
+            Assert(ChromePane.DocumentAllowedUrl(runner,false) && !ChromePane.DocumentAllowedUrl(runner,true) &&
+                !ChromePane.DocumentAllowedUrl(runner.Replace("cdn.platform.openai.com","evil.openai.com"),false) &&
+                !ChromePane.DocumentAllowedUrl(runner.Replace("runner.html","other.html"),false) &&
+                !ChromePane.DocumentAllowedUrl(runner.Replace("https:","http:"),false),
                 "ChatGPT renderer limited to the exact HTTPS frame host and runner");
-            Assert(b.DocumentAllowed(helper+"?test=1",false) &&
-                b.DocumentAllowed("https://gemini.google.com/u/0/_/bscframe?test=1",false) &&
-                !b.DocumentAllowed(helper,true) &&
-                !b.DocumentAllowed("https://gemini.google.com/u/0/_/bscframe",true) &&
-                b.DocumentAllowed("https://ogs.google.com/u/0/widget/app",false) &&
-                !b.DocumentAllowed("https://ogs.google.com/u/0/widget/app",true) &&
-                !a.DocumentAllowed("https://ogs.google.com/u/0/widget/app",false) &&
-                !a.DocumentAllowed(helper,false) && !b.DocumentAllowed(helper+"/other",false) &&
-                !b.DocumentAllowed("https://gemini.google.com/_/other",false) &&
-                !b.DocumentAllowed("https://gemini.google.com:8443/_/bscframe",false) &&
-                !b.DocumentAllowed("http://gemini.google.com/_/bscframe",false),
-                "Gemini helper is restricted to the exact HTTPS subframe path");
-            foreach(string raw in new[]{"https://chatgpt.com.evil.com/","file:///foo","chrome://settings","https://gemini.google.com/app?temporary-chat=true",
-                "https://chatgpt.com/?%74emporary-chat=true","https://gemini.google.com/settings","http://chatgpt.com/","https://chatgpt.com:81/","https://chatgpt.com@evil.com/"}){
-                Assert(!a.Allowed(raw)&&!b.Allowed(raw),"Denied "+raw);
+            foreach(string raw in new[]{"https://chatgpt.com.evil.com/","file:///foo","chrome://settings","https://gemini.google.com/app",
+                "https://chatgpt.com/?%74emporary-chat=true","https://chatgpt.com/settings","http://chatgpt.com/","https://chatgpt.com:81/","https://chatgpt.com@evil.com/"}){
+                Assert(!ChromePane.AllowedUrl(raw),"Denied "+raw);
             }
             using var first=item.Signal("stop");using var second=item.Signal("stop");
             first.Set();Assert(second.WaitOne(100),"Emergency signal");
@@ -172,16 +156,16 @@ internal static class Checks
     static async Task ProbeSites(Shell form,bool focus){
         Note(focus?"Focus":"Setup");
         async Task Check(int i){
-            var name=i==0?"ChatGPT":"Gemini";
+            var name=i==0?"GPT 1":"GPT 2";
             await WaitUntil(()=>!form.Busy(i),name+" loaded");
             var pane=form.Pane(i);
             var browser=form.Browser(i)??throw new IOException(name+" "+pane.Controls[0].Text);
             for(int n=0;n<100;n++){
                 var status=await browser.Evaluate("[location.origin,document.readyState,document.visibilityState,innerWidth,innerHeight,!!document.querySelector('button,input,textarea,[contenteditable]')]");
-                if(i==0 && n%15==5)Note("ChatGPT composer status: "+await browser.ChatStatus());
+                if(n%15==5)Note(name+" composer status: "+await browser.ChatStatus());
                 if(n%15==0)Note(name+" "+status+" minimized before/after hosting="+browser.MinimizedBeforeHosting+"/"+Native.IsIconic(browser.Window));
                 if(status[0].GetString()==new Uri(browser.Home).GetLeftPart(UriPartial.Authority) &&
-                   status[1].GetString()!="loading" && status[5].GetBoolean() && (i!=0 || await browser.ChatStatus()=="ready")){
+                   status[1].GetString()!="loading" && status[5].GetBoolean() && await browser.ChatStatus()=="ready"){
                     Note($"{name} host {browser.BeforeNavigationMs} ms, initial {browser.InitialScheme}, ready {browser.Started.ElapsedMilliseconds} ms; navigation start to first byte, DOM ready, now (ms) "+
                         await browser.Evaluate("(()=>{let n=performance.getEntriesByType('navigation')[0];return [n?.responseStart,n?.domInteractive,performance.now()].map(Math.round)})()"));
                     Assert(!browser.MinimizedBeforeHosting,name+" was not minimized during focus startup");
@@ -208,7 +192,6 @@ internal static class Checks
             form.Choose(2);form.Choose(1);
         }
         await Task.WhenAll(Check(0),Check(1));
-        await WaitUntil(()=>form.Browser(1)?.GeminiFrameLoaded==true,"Gemini internal frame loaded");
         form.Choose(1);form.Choose(2);
         await CheckPdf();
         if(!focus)return;
@@ -334,11 +317,11 @@ internal static class Checks
             form.Choose(i);
             await CheckVoice(form.Browser(i)!);
         }
-        var gemini=form.Browser(1)!;
-        Assert(await gemini.CheckInputAfterNavigation(),"Gemini isolated focus and sign-in after two document changes");
-        Assert(await gemini.CheckTab(),"Gemini closes an extra tab with reduced event traffic");
-        var blocked=await gemini.Navigate("https://example.invalid/");
-        Assert(blocked.TryGetProperty("errorText",out _),"Gemini rejects an outbound document");
+        var second=form.Browser(1)!;
+        Assert(await second.CheckInputAfterNavigation(),"GPT 2 isolated focus and sign-in after two document changes");
+        Assert(await second.CheckTab(),"GPT 2 closes an extra tab");
+        var blocked=await second.Navigate("https://example.invalid/");
+        Assert(blocked.TryGetProperty("errorText",out _),"GPT 2 rejects an outbound document");
     }
     static async Task CheckVoice(ChromePane chrome){
         await chrome.OpenStreamFixture();
@@ -349,7 +332,7 @@ internal static class Checks
         await chrome.Evaluate("""
             window.mic='pending';
             const voice=document.createElement('button');
-            voice.ariaLabel=location.hostname==='chatgpt.com'?'Start Voice':'Use microphone';
+            voice.ariaLabel='Start Voice';
             document.body.append(voice);
             voice.onclick=()=>navigator.mediaDevices.getUserMedia({audio:true,video:false}).then(stream=>{
               const track=stream.getAudioTracks()[0];
@@ -399,13 +382,13 @@ internal static class Checks
         using var socket=client.GetStream();
         using var reader=new StreamReader(socket);
         var firstLine=await reader.ReadLineAsync(token);
-        Assert(firstLine=="POST /stream HTTP/1.1",$"Gemini pane sent local POST ({firstLine})");
+        Assert(firstLine=="POST /stream HTTP/1.1",$"GPT 2 pane sent local POST ({firstLine})");
         while(await reader.ReadLineAsync(token) is {Length:>0}){}
         await socket.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\n"+
             "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\none\r\n"),token);
         async Task Expect(string expected){
             while((await chrome.Evaluate("window.reply")).GetString()!=expected)await Task.Delay(50,token);
-            Note("OK Gemini pane received "+expected);
+            Note("OK GPT 2 pane received "+expected);
         }
         await Expect("one");
         await socket.WriteAsync("3\r\ntwo\r\n0\r\n\r\n"u8.ToArray(),token);
@@ -444,7 +427,7 @@ internal static class Checks
         using var back=await WithData(channel,token);
         using var stream=back.GetStream();
         using var request=new StreamReader(stream);
-        Assert(await request.ReadLineAsync(token)=="GET /channel HTTP/1.1","Gemini cross-origin GET");
+        Assert(await request.ReadLineAsync(token)=="GET /channel HTTP/1.1","GPT 2 cross-origin GET");
         while(await request.ReadLineAsync(token) is {Length:>0}){}
         await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\n"+
             $"Access-Control-Allow-Origin: http://127.0.0.1:{port}\r\nContent-Type: text/plain\r\n"+
@@ -483,7 +466,7 @@ internal static class Checks
                     Native.PostMessage(form.LoginWindow(0),0x10,0,0);
                     await WaitUntil(()=>!form.Busy(0) && form.Browser(0)?.Running==true,"Direct setup returned to hosted ChatGPT");
                     for(int i=0;i<2;i++){
-                        var service=i==0?"ChatGPT":"Gemini";
+                        var service=i==0?"GPT 1":"GPT 2";
                         form.Choose(i);
                         var initial=form.Browser(i)!;
                         await WaitUntil(()=>initial.Window!=0 && Native.GetParent(initial.Window)==form.Pane(i).Handle,service+" initial pane");
@@ -491,7 +474,7 @@ internal static class Checks
                         Button? ActionButton()=>form.Pane(i).Controls.OfType<TableLayoutPanel>()
                             .SelectMany(p=>p.Controls.OfType<Button>()).SingleOrDefault();
                         if(i==0){
-                            form.ShowChatVerification();
+                            form.ShowChatVerification(0);
                             var verify=ActionButton()!;
                             Assert(verify.Visible && verify.AccessibleName=="Verify in Chrome" && form.LoginWindow(0)==0,
                                 "Verification handoff waits for a user click");
@@ -569,7 +552,7 @@ internal static class Checks
                                 }
                                 if(n%10==0)Note(status.ToString());
                                 if(status[0].GetString()==new Uri(browser.Home).GetLeftPart(UriPartial.Authority) &&
-                                    status[2].GetString()!="loading" && status[5].GetBoolean() && (i!=0 || await browser.ChatStatus()=="ready")){
+                                    status[2].GetString()!="loading" && status[5].GetBoolean() && await browser.ChatStatus()=="ready"){
                                     Assert(Native.GetParent(browser.Window)==form.Pane(i).Handle,"Hosted "+status);
                                     Assert(!Native.IsIconic(browser.Window) && Native.IsWindowVisible(browser.Window),"Hosted window remains visible during browser checks");
                                     Assert((await browser.Evaluate("window.open('https://example.com')===null")).GetBoolean(),"New window blocked");

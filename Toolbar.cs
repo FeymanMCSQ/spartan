@@ -67,16 +67,10 @@ internal sealed class ToolButton : Button
         using var p=new Pen(color,1.65f){LineJoin=LineJoin.Round,StartCap=LineCap.Round,EndCap=LineCap.Round};
         void Line(params Point[] points)=>g.DrawLines(p,points);
         switch(Text){
-            case "ChatGPT":
+            case "GPT 1": case "GPT 2": case "ChatGPT":
                 g.DrawRoundedRectangle(p,new Rectangle(2,3,16,12),new Size(4,4));
                 Line(new(6,15),new(4,18),new(10,15));
                 foreach(int x in new[]{6,10,14})g.FillEllipse(p.Brush,x-1,8,2,2);
-                break;
-            case "Gemini":
-                using(var star=new GraphicsPath()){
-                    star.AddBeziers(new Point[]{new(10,0),new(11,7),new(13,9),new(20,10),new(13,11),new(11,13),new(10,20),new(9,13),new(7,11),new(0,10),new(7,9),new(9,7),new(10,0)});
-                    g.FillPath(p.Brush,star);
-                }
                 break;
             case "PDFs":
                 Line(new(11,2),new(4,2),new(4,18),new(16,18),new(16,7),new(11,2),new(11,7),new(16,7));

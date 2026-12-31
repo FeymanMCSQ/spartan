@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Spartan;
 
-internal record LayoutState(int Left=2,int Right=3,bool Split=false,double Ratio=.5,string? Chat=null,string? Gemini=null);
+internal record LayoutState(int Left=2,int Right=3,bool Split=false,double Ratio=.5,string? Chat=null,string? Chat2=null);
 
 internal sealed class Shell : Form
 {
@@ -25,10 +25,11 @@ internal sealed class Shell : Form
 #endif
     readonly Label timer=new(){TextAlign=ContentAlignment.MiddleCenter,Font=new Font("Consolas",15,FontStyle.Bold)};
     readonly System.Windows.Forms.Timer tick=new(){Interval=200};
+    ChromeHost chromeHost;
     readonly ChromePane?[] browsers=new ChromePane?[2];
     readonly bool[] loading=new bool[4];
-    readonly Process?[] logins=new Process?[2];
-    readonly bool[] pendingLogin=new bool[2];
+    Process? loginProcess;
+    bool pendingLogin;
     readonly Native.Hook keyboard;
     IntPtr hook;
     LayoutState state;
@@ -49,6 +50,7 @@ internal sealed class Shell : Form
     public Shell(Session? active,string? testRoot=null,bool chatSetup=false) {
         root=testRoot??Session.Root;
         session=active;
+        chromeHost=new ChromeHost(root,session);
         stop=session?.Signal("stop");
         try{state=JsonSerializer.Deserialize<LayoutState>(File.ReadAllText(SettingsPath))??new();}
         catch{state=new();}
@@ -68,7 +70,7 @@ internal sealed class Shell : Form
         Controls.AddRange(panes);
         Controls.AddRange([divider,bar]);
         bar.BackColor=ToolButton.Surface;
-        tabs=new[]{"ChatGPT","Gemini","PDFs","Whiteboard"}.Select((name,i)=>Make(name,()=>Choose(i))).ToArray();
+        tabs=new[]{"GPT 1","GPT 2","PDFs","Whiteboard"}.Select((name,i)=>Make(name,()=>Choose(i))).ToArray();
         split=Make("Split",Toggle);
         sign=Make("Sign in",async()=>await Login(selected));
         snip=Make("Snip",CaptureRegion);
@@ -136,6 +138,7 @@ internal sealed class Shell : Form
             tick.Dispose();stop?.Dispose();hints.Dispose();helmet.Dispose();
             if(hook!=0)Native.UnhookWindowsHookEx(hook);
             foreach(var b in browsers)b?.Dispose();
+            chromeHost.Dispose();
         };
     }
     ToolButton Make(string label,Action action){
@@ -220,7 +223,7 @@ internal sealed class Shell : Form
             b.SetBounds(x,D(10),D(width),D(36));
             x=b.Right+D(3);
         }
-        int[] widths=compact?[78,68,52,100]:[105,94,80,125];
+        int[] widths=compact?[68,68,54,100]:[94,94,80,125];
         for(int i=0;i<tabs.Length;i++)Place(tabs[i],widths[i]);
         x+=D(18);
         Place(split,compact?40:88);
@@ -252,19 +255,19 @@ internal sealed class Shell : Form
     internal bool Busy(int i)=>loading[i];
 #endif
     internal IntPtr LoginWindow(int i){
-        if(logins[i] is not {HasExited:false} p)return 0;
+        if(i>=2 || loginProcess is not {HasExited:false} p)return 0;
         p.Refresh();
         return p.MainWindowHandle;
     }
     void UpdateSignButton(){
-        sign.Text=selected<2 && logins[selected]!=null?"Show":
-            selected==0 && chatVerification?"Verify":"Sign in";
+        sign.Text=selected<2 && loginProcess!=null?"Show":
+            selected<2 && chatVerification?"Verify":"Sign in";
     }
     bool PresentLogin(int i){
         var hwnd=LoginWindow(i);
         if(hwnd==0 || !Native.IsWindowVisible(hwnd))return false;
         Native.GetWindowThreadProcessId(hwnd,out int pid);
-        if(pid!=logins[i]!.Id)return false;
+        if(pid!=loginProcess!.Id)return false;
         if(Native.IsIconic(hwnd))Native.ShowWindowAsync(hwnd,9); // SW_RESTORE
         if(Native.MonitorFromWindow(hwnd,0)==0){
             var area=Screen.FromControl(this).WorkingArea;
@@ -295,10 +298,10 @@ internal sealed class Shell : Form
                 }
             }else{
                 if(hook==0)throw new IOException("Chrome shortcuts could not be restricted. Reopen Spartan.");
-                if(logins[i] is {HasExited:false})throw new IOException("Finish signing in and close the sign-in window.");
-                var chrome=browsers[i]=new ChromePane(i==0,root,session);
+                if(loginProcess is {HasExited:false})throw new IOException("Finish signing in and close the sign-in window.");
+                var chrome=browsers[i]=new ChromePane(chromeHost);
                 chrome.FocusRequested+=()=>FocusBrowser(i,chrome);
-                if(session!=null)chrome.ChooseFiles=multiple=>StudyFiles.Pick(this,multiple,i==0?"ChatGPT":"Gemini");
+                if(session!=null)chrome.ChooseFiles=multiple=>StudyFiles.Pick(this,multiple,"ChatGPT");
                 else chrome.SignInRequested+=async()=>{
                     if(browsers[i]==chrome && host.Visible)await Login(i);
                 };
@@ -307,50 +310,50 @@ internal sealed class Shell : Form
                         if(!loading[i] && !leaving && browsers[i]==chrome)Error(i,"Chrome closed.");
                     });
                 };
-                await chrome.Start(host,i==0?state.Chat:state.Gemini);
-                if(i==0 && session==null)_=WatchChatSetup(chrome);
+                await chrome.Start(host,i==0?state.Chat:state.Chat2,slot:i);
+                if(session==null)_=WatchChatSetup(i,chrome);
             }
         }catch(Exception e){
             if(!leaving){Program.Log(e);Error(i,e.Message);}
         }finally{
             loading[i]=false;
-            if(i<2 && pendingLogin[i]){
-                pendingLogin[i]=false;
+            if(i<2 && pendingLogin && !loading[0] && !loading[1]){
+                pendingLogin=false;
                 await Login(i);
             }
         }
     }
-    async Task WatchChatSetup(ChromePane chrome){
-        bool Current()=>!leaving && !IsDisposed && browsers[0]==chrome && chrome.Running;
+    async Task WatchChatSetup(int slot,ChromePane chrome){
+        bool Current()=>!leaving && !IsDisposed && browsers[slot]==chrome && chrome.Running;
         for(int i=0;i<60 && Current();i++){
             await Task.Delay(1000);
-            if(!Current() || loading[0])return;
+            if(!Current() || loading[slot])return;
             string status;
             try{status=await chrome.ChatStatus().WaitAsync(TimeSpan.FromSeconds(3));}
             catch(Exception) when(!Current()){return;}
             catch(Exception e) when(e is IOException or TimeoutException or KeyNotFoundException){continue;}
-            if(!Current() || loading[0])return;
+            if(!Current() || loading[slot])return;
             if(status=="ready" || status=="loading"){
                 chatVerification=false;
-                if(selected==0)sign.Text="Sign in";
+                if(selected<2)UpdateSignButton();
                 if(status=="ready")return;
                 continue;
             }
             if(status is not ("verify" or "loop"))continue;
             chatVerification=true;
-            if(selected==0)sign.Text="Verify";
+            if(selected<2)UpdateSignButton();
             if(status=="loop"){
-                ShowChatVerification();
+                ShowChatVerification(slot);
                 return;
             }
         }
     }
     // Leave an interactive challenge alone. Replace only the terminal
     // error screen, and open regular Chrome only on a user click.
-    internal void ShowChatVerification(){
-        if(session!=null || browsers[0] is not {Running:true} chrome || panes[0].Controls.Count!=0)return;
+    internal void ShowChatVerification(int slot=0){
+        if(session!=null || browsers[slot] is not {Running:true} chrome || panes[slot].Controls.Count!=0)return;
         Native.ShowWindow(chrome.Window,0);
-        ShowLoginAction(0,"ChatGPT needs a browser check","Verify in Chrome",
+        ShowLoginAction(slot,"ChatGPT needs a browser check","Verify in Chrome",
             "Use the Chrome window that opens. Close it when you see the message box.");
     }
     void ShowLoginAction(int i,string title,string? action,string detail){
@@ -375,9 +378,9 @@ internal sealed class Shell : Form
         host.Controls.Add(layout);
     }
     void Empty(int i){
-        if(i==0){
+        if(i<2){
             chatVerification=false;
-            if(selected==0)sign.Text="Sign in";
+            if(selected<2)UpdateSignButton();
         }
         foreach(Control c in panes[i].Controls.Cast<Control>().ToArray())c.Dispose();
         if(i<2){browsers[i]?.Dispose();browsers[i]=null;}
@@ -391,22 +394,26 @@ internal sealed class Shell : Form
     }
     internal async Task Login(int i){
         if(i>=2||session!=null||leaving)return;
-        if(logins[i] is {HasExited:false}){
+        if(loginProcess is {HasExited:false}){
             if(!PresentLogin(i))ShowLoginAction(i,"Waiting for Chrome to show a window","Show Chrome",
                 "If Chrome is already open, close Spartan’s sign-in window to return here.");
             return;
         }
-        if(loading[i]){pendingLogin[i]=true;return;}
-        loading[i]=true;
+        if(loading[0] || loading[1]){pendingLogin=true;return;}
+        loading[0]=loading[1]=true;
         try{
-            var previous=browsers[i];
-            browsers[i]=null;
-            if(previous?.Window is { } hwnd && hwnd!=0)Native.ShowWindow(hwnd,0);
-            ShowLoginAction(i,"Opening Chrome…",null,"Switching to your Spartan "+tabs[i].Text+" profile.");
-            if(previous!=null)await previous.Shutdown();
+            for(int k=0;k<2;k++){
+                var previous=browsers[k];
+                browsers[k]=null;
+                if(previous?.Window is { } hwnd && hwnd!=0)Native.ShowWindow(hwnd,0);
+                previous?.Dispose();
+                if(k==i || panes[k].Visible)
+                    ShowLoginAction(k,"Opening Chrome…",null,"Switching to your Spartan ChatGPT profile.");
+            }
+            await chromeHost.Shutdown();
+            chromeHost=new ChromeHost(root,session);
             if(leaving)return;
-            using var profile=new ChromePane(i==0,root);
-            var p=logins[i]=profile.Login();
+            var p=loginProcess=chromeHost.Login();
             UpdateSignButton();
             var wait=Stopwatch.StartNew();
             bool shown=false,delayed=false;
@@ -414,19 +421,21 @@ internal sealed class Shell : Form
                 if(PresentLogin(i)){shown=true;break;}
                 if(!delayed && wait.ElapsedMilliseconds>=12000){
                     delayed=true;
-                    ShowLoginAction(i,"Chrome is taking longer than expected","Show Chrome",
-                        "Check for an existing Spartan sign-in window in the taskbar.");
+                    for(int k=0;k<2;k++)if(k==i || panes[k].Visible)
+                        ShowLoginAction(k,"Chrome is taking longer than expected","Show Chrome",
+                            "Check for an existing Spartan sign-in window in the taskbar.");
                 }
                 await Task.Delay(100);
             }
             if(leaving)return;
             if(!shown)throw new IOException("Chrome exited before a sign-in window appeared. Close any remaining Spartan sign-in windows and retry.");
-            ShowLoginAction(i,tabs[i].Text+" is open in Chrome","Show Chrome",
-                "Finish signing in, then close that Chrome window to return to Spartan.");
+            for(int k=0;k<2;k++)if(k==i || panes[k].Visible)
+                ShowLoginAction(k,"ChatGPT is open in Chrome","Show Chrome",
+                    "Finish signing in, then close that Chrome window to return to Spartan.");
             await p.WaitForExitAsync();
             if(leaving)return;
             if(p.ExitCode!=0)throw new IOException("Chrome closed unexpectedly. Choose Sign in to try again.");
-            Empty(i);
+            Empty(0);Empty(1);
         }catch(Exception e){
             if(!leaving){
                 Program.Log(e);
@@ -435,13 +444,16 @@ internal sealed class Shell : Form
             return;
         }
         finally{
-            logins[i]?.Dispose();
-            logins[i]=null;
+            loginProcess?.Dispose();
+            loginProcess=null;
             if(!leaving)UpdateSignButton();
-            pendingLogin[i]=false;
-            loading[i]=false;
+            pendingLogin=false;
+            loading[0]=loading[1]=false;
         }
-        if(!leaving)await LoadPane(i);
+        if(!leaving){
+            if(panes[0].Visible)await LoadPane(0);
+            if(panes[1].Visible)await LoadPane(1);
+        }
     }
     async Task StartVoice(int i){
         if(leaving || i>=2 || !panes[i].Visible || !voice.Enabled)return;
@@ -481,7 +493,7 @@ internal sealed class Shell : Form
             request.Set();
             return;
         }
-        if(logins.Any(p=>p is {HasExited:false})){
+        if(loginProcess is {HasExited:false}){
             MessageBox.Show(this,"Close Spartan’s Chrome sign-in window before starting focus.");return;
         }
         if(loading.Any(b=>b)){
@@ -489,19 +501,19 @@ internal sealed class Shell : Form
             // Keep the explicit confirmation and avoid a second click in that case.
             focus.Enabled=false;
             focus.Text="Opening…";
-            for(int n=0;n<50 && !leaving && loading.Any(b=>b) && !logins.Any(p=>p!=null);n++)
+            for(int n=0;n<50 && !leaving && loading.Any(b=>b) && loginProcess==null;n++)
                 await Task.Delay(100);
             if(leaving)return;
             focus.Enabled=true;
             focus.Text="Start focus";
-            if(logins.Any(p=>p!=null))return;
+            if(loginProcess!=null)return;
         }
         if(loading.Any(b=>b)){
             MessageBox.Show(this,"A workspace is still opening. Try Start focus again in a moment.");return;
         }
         // A site can change its editor markup independently of the desktop.
         // Keep verification advisory. Only the sign-in controls open Chrome.
-        var notice=panes[0].Visible && chatVerification
+        var notice=(panes[0].Visible || panes[1].Visible) && chatVerification
             ?"ChatGPT may need verification. To verify before focus, cancel and choose Verify. Other workspaces will still be available.\n\n"
             :"";
         if(MessageBox.Show(this,$"Start {timer.Text} of focus on a separate Windows desktop?\n\n"+
@@ -522,11 +534,12 @@ internal sealed class Shell : Form
             if(browsers[i] is not {Running:true} b)continue;
             try{
                 var url=(await b.Evaluate("location.href").WaitAsync(TimeSpan.FromSeconds(1))).GetString()!;
-                if(b.Allowed(url))state=i==0?state with{Chat=url}:state with{Gemini=url};
+                if(b.Allowed(url))state=i==0?state with{Chat=url}:state with{Chat2=url};
             }catch{}
         }
         Save();
-        await Task.WhenAll(browsers.OfType<ChromePane>().Select(b=>b.Shutdown()));
+        foreach(var b in browsers)b?.Dispose();
+        await chromeHost.Shutdown();
         if(start)try{Session.Begin();}catch(Exception e){MessageBox.Show(this,e.Message,"Focus could not start");}
         allowClose=true;Close();
     }

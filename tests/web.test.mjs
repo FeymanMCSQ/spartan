@@ -9,116 +9,46 @@ let browser
 const root=process.env.SPARTAN_WEB || 'bin/Debug/net9.0-windows/win-x64/web'
 before(async()=>{browser=await chromium.launch({channel:'chrome',headless:true})})
 after(async()=>await browser?.close())
-test('Gemini offers recovery only for a stalled response and never retries automatically',async()=>{
+test('chatgpt.com Voice uses only the visible start control after permission, never sends text or double clicks',async()=>{
   const p=await browser.newPage()
-  let loads=0
-  await p.clock.install()
-  await p.addInitScript({path:path.join(root,'gemini-recovery.js')})
+  const voice=fs.readFileSync(path.join(root,'voice.js'),'utf8')
   await p.addInitScript({path:path.join(root,'guard.js')})
-  await p.route('**/*',r=>{
-    if(r.request().isNavigationRequest())loads++
-    return r.fulfill({contentType:'text/html',body:`<div contenteditable="true" role="textbox"></div>
-      <button aria-label="Send message">Send</button><button hidden aria-label="Stop response">Stop</button>
-      <script>
-        window.sent=0
-        const [send,stop]=document.querySelectorAll('button')
-        send.onclick=()=>{
-          sent++
-          stop.hidden=false
-          document.body.insertAdjacentHTML('beforeend','<user-query><span class="query-text">example</span></user-query><model-response><message-content></message-content></model-response>')
-        }
-      </script>`})
-  })
-  try {
-    await p.goto('https://gemini.google.com/app')
-    const wait=p.getByRole('button',{name:'Keep waiting'})
-    const reload=p.getByRole('button',{name:'Reload chat…'})
-    const confirm=p.getByRole('button',{name:'Confirm reload'})
-    await p.getByText('Send',{exact:true}).click()
-    await p.clock.runFor(43000)
-    assert.equal(await wait.count(),0)
-    await p.clock.runFor(5000)
-    assert.equal(await wait.count(),1)
-    assert.equal(await reload.count(),0)
-    await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
-      writeText:async text=>{window.copied=text}
-    }}))
-    await p.getByRole('button',{name:'Copy prompt'}).click()
-    assert.equal(await p.evaluate(()=>window.copied),'example')
-    await wait.click()
-    await p.clock.runFor(70000)
-    assert.equal(await wait.count(),0)
-    await p.evaluate(()=>history.pushState({},'','/app/abc123'))
-    await p.getByText('Send',{exact:true}).click()
-    await p.clock.runFor(47000)
-    await reload.click()
-    await p.getByRole('textbox').fill('unfinished draft')
-    await confirm.click()
-    assert.equal(loads,1)
-    assert.equal(await p.evaluate(()=>sent),2)
-    await p.getByRole('textbox').fill('')
-    await p.locator('message-content').last().evaluate(el=>el.textContent='stream resumes')
-    await p.clock.runFor(1500)
-    assert.equal(await wait.count(),0)
-    await p.clock.runFor(47000)
-    await reload.click()
-    await confirm.click()
-    await p.waitForLoadState()
-    assert.equal(loads,2)
-    assert.equal(await p.evaluate(()=>sent),0)
-    await p.evaluate(()=>{
-      document.querySelector('[role=textbox]').onkeydown=()=>document.querySelector('button').click()
+  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:
+    '<button>New chat</button><button id="start" aria-label="Start Voice"></button>'+
+    '<button hidden aria-label="Start Voice"></button><button aria-label="Send"></button><button aria-label="Stop voice"></button>'}))
+  await p.goto('https://chatgpt.com/')
+  await p.evaluate(()=>{
+    window.hits=[]
+    navigator.permissions.query=async()=>({state:window.access})
+    window.access='prompt'
+    document.addEventListener('click',e=>{
+      window.hits.push(e.target.id)
+      e.target.setAttribute('aria-label','Stop voice')
     })
-    await p.getByRole('textbox').press('Enter')
-    await p.clock.runFor(47000)
-    assert.equal(await wait.count(),1)
-    await p.evaluate(()=>history.pushState({},'','/app/new-chat'))
-    await p.clock.runFor(1500)
-    assert.equal(await wait.count(),0)
-  } finally {await p.close()}
+  })
+  assert.equal(await p.evaluate(voice),'prompt')
+  await p.evaluate(()=>window.access='denied')
+  assert.equal(await p.evaluate(voice),'denied')
+  await p.evaluate(()=>{window.access='granted';document.querySelector('#start').disabled=true})
+  assert.equal(await p.evaluate(voice),'disabled')
+  assert.deepEqual(await p.evaluate(()=>window.hits),[])
+  await p.evaluate(()=>document.querySelector('#start').disabled=false)
+  await p.evaluate(()=>window.spartanCheckOnly=true)
+  assert.equal(await p.evaluate(voice),'available')
+  assert.deepEqual(await p.evaluate(()=>window.hits),[])
+  await p.evaluate(()=>window.spartanCheckOnly=false)
+  assert.equal(await p.evaluate(voice),'changed')
+  assert.equal(await p.evaluate(voice),'missing')
+  assert.deepEqual(await p.evaluate(()=>window.hits),['start'])
+  await p.close()
 })
-for (const [site,label] of [['chatgpt.com','Start Voice'],['gemini.google.com','Use microphone']]) {
-  test(site+' Voice uses only the visible start control after permission, never sends text or double clicks',async()=>{
-    const p=await browser.newPage()
-    const voice=fs.readFileSync(path.join(root,'voice.js'),'utf8')
-    await p.addInitScript({path:path.join(root,'guard.js')})
-    await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:
-      '<button>New chat</button><button id="start" aria-label="'+label+'"></button>'+
-      '<button hidden aria-label="'+label+'"></button><button aria-label="Send"></button><button aria-label="Stop voice"></button>'}))
-    await p.goto('https://'+site+(site==='chatgpt.com'?'/':'/app'))
-    await p.evaluate(()=>{
-      window.hits=[]
-      navigator.permissions.query=async()=>({state:window.access})
-      window.access='prompt'
-      document.addEventListener('click',e=>{
-        window.hits.push(e.target.id)
-        e.target.setAttribute('aria-label','Stop voice')
-      })
-    })
-    assert.equal(await p.evaluate(voice),'prompt')
-    await p.evaluate(()=>window.access='denied')
-    assert.equal(await p.evaluate(voice),'denied')
-    await p.evaluate(()=>{window.access='granted';document.querySelector('#start').disabled=true})
-    assert.equal(await p.evaluate(voice),'disabled')
-    assert.deepEqual(await p.evaluate(()=>window.hits),[])
-    await p.evaluate(()=>document.querySelector('#start').disabled=false)
-    await p.evaluate(()=>window.spartanCheckOnly=true)
-    assert.equal(await p.evaluate(voice),'available')
-    assert.deepEqual(await p.evaluate(()=>window.hits),[])
-    await p.evaluate(()=>window.spartanCheckOnly=false)
-    assert.equal(await p.evaluate(voice),'changed')
-    assert.equal(await p.evaluate(voice),'missing')
-    assert.deepEqual(await p.evaluate(()=>window.hits),['start'])
-    await p.close()
-  })
-}
 test('streamed text and reply subtrees do not trigger control scans, while text-only temporary controls remain blocked',async()=>{
   const p=await browser.newPage()
   await p.addInitScript({path:path.join(root,'guard.js')})
-  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button>New chat</button><model-response><message-content></message-content></model-response><button id="late">Other</button>'}))
-  await p.goto('https://gemini.google.com/app')
+  await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button>New chat</button><article data-testid="conversation-turn-1"></article><button id="late">Other</button>'}))
+  await p.goto('https://chatgpt.com/')
   const scans=await p.evaluate(async()=>{
-    const answer=document.querySelector('message-content')
+    const answer=document.querySelector('[data-testid="conversation-turn-1"]')
     let count=0
     const original=Element.prototype.querySelectorAll
     Element.prototype.querySelectorAll=function(...args){count++;return original.apply(this,args)}
@@ -487,7 +417,7 @@ test('pen pressure samples and eraser tip through Chromium pointer events',async
   assert.equal(await p.evaluate(async()=>(await (await import('./app.mjs')).read('ink')).length),0)
   await p.close()
 })
-for(const site of ['chatgpt.com','gemini.google.com']) test(site+' setup hands trusted login clicks to Chrome only',async()=>{
+test('chatgpt.com setup hands trusted login clicks to Chrome only',async()=>{
   const p=await browser.newPage()
   p.setDefaultTimeout(5000)
   const cdp=await p.context().newCDPSession(p)
@@ -504,7 +434,7 @@ for(const site of ['chatgpt.com','gemini.google.com']) test(site+' setup hands t
     '<button id="google"><span>Continue with Google</span></button><button id="chat" data-testid="login-button">Log in</button>'+
     '<a id="account" href="https://accounts.google.com/ServiceLogin">Sign in</a><button id="ordinary">New chat</button>'+
     '<a id="external" href="https://example.org">External</a>'}))
-  const url='https://'+site+'/'
+  const url='https://chatgpt.com/'
   await p.goto(url)
   assert.equal(await p.evaluate(()=>typeof window.spartanSignIn),'undefined')
   await p.evaluate(()=>document.querySelector('#google').click())
@@ -520,28 +450,12 @@ for(const site of ['chatgpt.com','gemini.google.com']) test(site+' setup hands t
   assert.equal(p.url(),url)
   await p.close()
 })
-test('Gemini helper keeps its own history while the chat pane stays restricted',async()=>{
-  const p=await browser.newPage()
-  try {
-    await p.addInitScript({path:path.join(root,'guard.js')})
-    await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:
-      r.request().frame()===p.mainFrame()?'<iframe src="/_/bscframe?test=1"></iframe>':'<body></body>'}))
-    await p.goto('https://gemini.google.com/app')
-    const paths=await p.evaluate(()=>{
-      const child=window.frames[0]
-      child.history.replaceState(null,'','?test=2')
-      history.pushState(null,'','/_/bscframe')
-      return [child.location.search,location.pathname]
-    })
-    assert.deepEqual(paths,['?test=2','/app'])
-  } finally { await p.close() }
-})
-for(const site of ['chatgpt.com','gemini.google.com']) test(site+' guard allows text and clipboard image events in the composer',async()=>{
+test('chatgpt.com guard allows text and clipboard image events in the composer',async()=>{
   const p=await browser.newPage()
   await p.addInitScript({path:path.join(root,'guard.js')})
   await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:
     '<button aria-label="Temporary chat"></button><div id="prompt-textarea" role="textbox" contenteditable="true"></div>'}))
-  await p.goto('https://'+site+(site==='chatgpt.com'?'/':'/app'))
+  await p.goto('https://chatgpt.com/')
   assert.equal(await p.isVisible('button'),false)
   await p.click('[role=textbox]')
   await p.keyboard.type('Check step 2')
@@ -592,14 +506,14 @@ test('ChatGPT verification is separate from a usable composer and keeps browser 
   assert.equal(await p.evaluate(()=>window.open('https://example.org')===null),true)
   await p.close()
 })
-for(const site of ['chatgpt.com','gemini.google.com']) test(site+' temporary controls, dynamic replacements, SPA routes and outbound links',async()=>{
+test('chatgpt.com temporary controls, dynamic replacements, SPA routes and outbound links',async()=>{
   const p=await browser.newPage()
   await p.addInitScript({path:path.join(root,'guard.js')})
-  const url='https://'+site+(site==='chatgpt.com'?'/':'/app')
+  const url='https://chatgpt.com/'
   await p.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<button id="normal">New chat</button><a href="https://example.org">External</a>'}))
   await p.goto(url)
   await p.evaluate(()=>{
-    const icon=location.host==='chatgpt.com'?'<svg><use href="#codex-icon-incognito-light-16"></use></svg>':'<mat-icon fonticon="gemini_chat_temp"></mat-icon>'
+    const icon='<svg><use href="#codex-icon-incognito-light-16"></use></svg>'
     document.body.insertAdjacentHTML('beforeend','<button id="temp">'+icon+'</button><button id="toggle" aria-label="Turn on temporary chat"></button>')
     history.pushState(null,'','?temporary-chat=true')
   })
@@ -607,7 +521,7 @@ for(const site of ['chatgpt.com','gemini.google.com']) test(site+' temporary con
   for(const id of ['temp','toggle'])assert.equal(await p.isVisible('#'+id),false)
   assert.ok(await p.isVisible('#normal'))
   assert.ok(await p.evaluate(()=>!window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,shiftKey:true,code:'KeyN',cancelable:true}))))
-  const ordinary=site==='chatgpt.com'?'/c/123':'/app/123'
+  const ordinary='/c/123'
   await p.evaluate(path=>history.pushState(null,'',path),ordinary)
   assert.equal(new URL(p.url()).pathname,ordinary)
   assert.equal(await p.evaluate(()=>window.open('https://example.org')===null),true)

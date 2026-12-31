@@ -73,6 +73,14 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr w,IntPtr l);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder name,int max);
+    [DllImport("user32.dll")] public static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    public static IntPtr CurrentDesktop()=>GetThreadDesktop(GetCurrentThreadId());
+    public static string ClassName(IntPtr hwnd){
+        var sb=new System.Text.StringBuilder(64);
+        return GetClassName(hwnd,sb,sb.Capacity)>0?sb.ToString():"";
+    }
     public static IntPtr InspectDesktop(string name)=>OpenDesktop(name,0,false,0x41);
 
     public static IntPtr StudyDesktop(string name) {

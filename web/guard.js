@@ -1,42 +1,35 @@
-// Installed before site code, only on Spartan's two study origins.
+// Installed before site code, only on Spartan's ChatGPT origin.
 (() => {
-  const gpt = location.origin === 'https://chatgpt.com'
-  if (!gpt && location.origin !== 'https://gemini.google.com') return
-  // Gemini's internal frame is not a chat UI. Native navigation rules still apply.
-  if (!gpt && window !== window.top && location.pathname === '/_/bscframe') return
+  if (location.origin !== 'https://chatgpt.com') return
   const common = '[aria-label*="temporary chat" i],[title*="temporary chat" i],[data-testid*="temporary" i],[data-test-id*="temporary" i]'
-  const selector = common + (gpt
-    ? ',button:has(use[href*="icon-incognito"]),[role="menuitem"]:has(use[href*="icon-incognito"])'
-    : ',.temp-chat-button,button:has([fonticon="gemini_chat_temp"]),button:has([data-mat-icon-name="gemini_chat_temp"])')
+  const selector = common + ',button:has(use[href*="icon-incognito"]),[role="menuitem"]:has(use[href*="icon-incognito"])'
   // A verification document can have the same origin as ChatGPT. Leave its
   // forms, navigation and history alone. Native URL and popup rules stay on.
-  if (gpt) {
-    if (location.pathname.startsWith('/cdn-cgi/')) return
-    const app = '#prompt-textarea,#mobile-composer-prompt,textarea[name="prompt-textarea"],[data-testid="login-button"],[data-testid="send-button"],[data-testid^="conversation-turn-"],#thread,' + selector
-    // The sidebar can become interactive before the editor is mounted.
-    const chatLabel = el => /^(?:new chat|temporary chat)$/i.test(el.textContent.trim())
-    const links = 'button,a,[role="button"]'
-    const hasChatUI = node => node.matches(app) || node.querySelector(app) ||
-      (node.matches(links) && chatLabel(node)) || Array.from(node.querySelectorAll(links)).some(chatLabel)
-    if (!document.documentElement || !hasChatUI(document.documentElement)) {
-      const observer = new MutationObserver(records => {
-        for (const r of records) {
-          for (const node of r.addedNodes) {
-            const el=node.nodeType===Node.TEXT_NODE?node.parentElement?.closest(links):node
-            if (!(el instanceof Element) || !el.isConnected || !hasChatUI(el)) continue
-            observer.disconnect()
-            install()
-            return
-          }
+  if (location.pathname.startsWith('/cdn-cgi/')) return
+  const app = '#prompt-textarea,#mobile-composer-prompt,textarea[name="prompt-textarea"],[data-testid="login-button"],[data-testid="send-button"],[data-testid^="conversation-turn-"],#thread,' + selector
+  // The sidebar can become interactive before the editor is mounted.
+  const chatLabel = el => /^(?:new chat|temporary chat)$/i.test(el.textContent.trim())
+  const links = 'button,a,[role="button"]'
+  const hasChatUI = node => node.matches(app) || node.querySelector(app) ||
+    (node.matches(links) && chatLabel(node)) || Array.from(node.querySelectorAll(links)).some(chatLabel)
+  if (!document.documentElement || !hasChatUI(document.documentElement)) {
+    const observer = new MutationObserver(records => {
+      for (const r of records) {
+        for (const node of r.addedNodes) {
+          const el=node.nodeType===Node.TEXT_NODE?node.parentElement?.closest(links):node
+          if (!(el instanceof Element) || !el.isConnected || !hasChatUI(el)) continue
+          observer.disconnect()
+          install()
+          return
         }
-      })
-      observer.observe(document,{childList:true,subtree:true})
-      return
-    }
+      }
+    })
+    observer.observe(document,{childList:true,subtree:true})
+    return
   }
   install()
   function install() {
-    const controls='button,[role=menuitem],[role=button],.temp-chat-button'
+    const controls='button,[role=menuitem],[role=button]'
     const tempLabel = el => /^(?:start |turn on |new )?temporary chat$/i.test(el.textContent.trim())
     const temp = el => el.matches(selector) || (el.matches(controls) && tempLabel(el))
     const stop = e => { e.preventDefault(); e.stopImmediatePropagation() }
@@ -45,19 +38,15 @@
         const u = new URL(raw, location.href)
         return u.origin === location.origin && u.protocol === 'https:' &&
           !/temporary|temp[-_]?chat|incognito|ephemeral|\/(?:settings|auth|logout)(?:[/?#]|$)/i.test(decodeURIComponent(u.href)) &&
-          (gpt ? /^\/(?:$|(?:c|g|share|project|library|search|canvas)(?:\/|$))/.test(u.pathname)
-            : /^\/(?:u\/\d+\/)?(?:$|(?:app|gem|share)(?:\/|$))/.test(u.pathname))
+          /^\/(?:$|(?:c|g|share|project|library|search|canvas)(?:\/|$))/.test(u.pathname)
       } catch { return false }
     }
     const style = document.createElement('style')
     style.textContent = selector + ',[data-spartan-hidden]{display:none!important;pointer-events:none!important}'
-    // CSS covers metadata and icon changes, including controls mounted later.
-    // Only text-only labels need JS. Never walk a streaming answer's subtree
-    // looking for controls on each mutation. The capture guard remains live.
     const hideLabel = control => {
       if (tempLabel(control)) control.setAttribute('data-spartan-hidden','')
     }
-    const replyArea = 'model-response,message-content,[data-testid^="conversation-turn-"]'
+    const replyArea = '[data-testid^="conversation-turn-"]'
     function inspect(node) {
       if (!node.isConnected) return
       if (node.nodeType===Node.TEXT_NODE) {
